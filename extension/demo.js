@@ -1,0 +1,1 @@
+document.getElementById('demo-form').addEventListener('submit',e=>{e.preventDefault();document.getElementById('demo-receipt').textContent='DEMO-'+Date.now();});

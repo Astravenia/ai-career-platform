@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Astravenia AI Career — Application Assistant",
+  "version": "0.1.0",
+  "description": "Fill supported application forms with your reviewed profile and PDF.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "minimum_chrome_version": "102"
+}
