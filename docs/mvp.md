@@ -1,7 +1,8 @@
-# Career MVP
-
-Run `python3 -m http.server 8000` in the repository root; open http://localhost:8000. Node 18+: `node --test tests/*.test.mjs`.
-
-Implemented: manual job collection and deduplication, fictional sample jobs, keyword matching, deterministic ordering of original resume bullets, side-by-side preview, approval and exact resume/JD snapshots, manual tracker status history, JSON export and session clearing. No data transmitted, and no persistent browser storage; reload clears records. Export includes sensitive data and must be kept private.
-
-Not implemented: real job feeds, LLM rewriting, PDF generation, automatic submission, accounts, database, or deployment. Next: authorized job APIs, evidence-grounded AI rewrite and diff validation, versioned PDF, secure persistence, and permitted application adapters with consent and confirmed receipts. No CAPTCHA bypass or credential storage in code. License pending.
+# Career MVP — application automation
+Run Node 20+ with `node server.mjs`, visit http://127.0.0.1:8000. Tests: `node --test tests/*.test.mjs`.
+## Demo
+Load fictional resume and sample jobs, prepare and save a resume. In the tracker use https://jobs.lever.co/example/12345678-1234-1234-1234-123456789abc, fictional name and sample@example.invalid, Demo and consent. Simulation returns a demo receipt and never contacts Lever or marks submitted.
+## Live
+Lever's official employer-side POST API requires a key: https://github.com/lever/postings-api#apply-to-a-job-posting. Obtain employer permission and confirm supported required fields and text resume acceptance. Configure LEVER_SITE, LEVER_POSTINGS (comma-separated approved UUIDs), LEVER_REGION (global or eu), LEVER_API_KEY in server environment. Never commit keys. Add the actual posting URL, save an approved resume, choose Live and confirm. Submission is confirmed only when the API returns a successful application ID. Unsupported custom questions or document types require the hosted form. No real applications sent during development.
+## Privacy and reliability
+Loopback-only single-process server; same-origin checks. Local ledger stores hashed applicant/posting key, state, timestamp and receipt, not resume or key. Pending or unknown outcomes block retries until reconciled; rate limits require explicit retry after 60 seconds or hosted form. Tracker remains session-local; export contains private resume and job snapshots. Do not commit exports. No production authentication, encryption at rest, multi-worker support, live job discovery, LLM tailoring, or PDF rendering yet. No CAPTCHA bypass. License pending.
