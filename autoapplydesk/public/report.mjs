@@ -73,3 +73,16 @@ export function weeklyCSV(r){
  const keys=Object.keys(r.days[0])
  return [keys.join(','),...r.days.map(day=>keys.map(k=>day[k]).join(',')),'','Hold or saved status,Count',...Object.entries(r.groups).map(([k,v])=>k+','+v)].join('\r\n')
 }
+
+// Count only the known form fields. Never send values to analytics or
+// infer that a submitted form or an unseen hosted question is complete.
+export function reviewSummary(fields,hasResume){
+ let prepared=0,missing=0,review=0
+ for(const field of fields){
+  if(field.source==='profile'){
+   if(field.value&&(field.name!=='resume'||hasResume))prepared++
+   else if(field.required)missing++
+  }else if(field.required)review++
+ }
+ return {prepared,missing,review}
+}

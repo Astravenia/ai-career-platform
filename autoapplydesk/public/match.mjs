@@ -1,5 +1,5 @@
 import {sources,validJobKey,greenhouseLink,provider} from './catalog.mjs'
-import {analystTitle,specialtyDataTitle} from './duties.mjs'
+import {businessTitle,analystTitle,specialtyDataTitle} from './duties.mjs'
 import {jobFamilies} from './discovery.mjs'
 export {sources} from './catalog.mjs'
 export const roles=['Data Analyst','Data Scientist','Business Analyst','Analytics Engineer','Machine Learning Engineer','Data Engineer','Software Engineer'];
@@ -21,6 +21,8 @@ export function rank(j,p,found=[],discovery=false){
  if(!direct&&relatedAnalyst)direct='Data Analyst'
  if(!direct&&p.analystSpecialties===true&&!p.filters?.analystDuties&&p.roles.includes('Data Analyst')&&/\b(?:product|operations|business intelligence|reporting|revenue operations|customer insights|consumer insights|marketing analytics|fraud|credit risk|pricing|growth|analytics|risk data|financial data) analyst\b/i.test(j.title))direct='Data Analyst'
  if(direct&&specialtyDataTitle(j.title))direct=undefined
+ // A dual-role search with the explicit duty filter must not bypass it.
+ if(direct==='Business Analyst'&&businessTitle(j.title)&&p.roles.includes('Data Analyst')&&p.filters?.analystDuties===true)direct=undefined
  const evidence=!!j.evidence&&analystTitle(j.title)&&p.roles.includes('Data Analyst')
  const dutyMatch=!direct&&evidence&&p.filters?.analystDuties===true
  if(dutyMatch)direct='Data Analyst'
