@@ -1,6 +1,6 @@
 import {leverHistory} from './lever-date.mjs'
 import {initializeBoards} from './bootstrap.mjs'
-import {compatibleCompanies,smallBoard} from '../public/catalog.mjs'
+import {compatibleCompanies,smallBoard,boardInfo} from '../public/catalog.mjs'
 import {liveGate,liveArgs} from './postings.mjs'
 import {fetchBoard} from './feeds.mjs'
 import {provider} from '../public/catalog.mjs'
@@ -126,10 +126,16 @@ export function standbyBoards(minute,companies,planned){
  if(companies.length<=6)return []
  const allowed=new Set(companies)
  const extra=[]
- for(let i=0;i<12;i++){
-  const ahead=i<6?2:i<10?4:8
-  const k=catalog[(minute*12+Math.floor(catalog.length/ahead)+i)%catalog.length]
-  if(!planned.includes(k)&&smallBoard(k)&&compatible.has(sources[k])&&allowed.has(sources[k]))extra.push(k)
+ // Within each lookahead window, give the earlier opportunity to the
+ // busier small board. Snapshot volume never proves a posting is fresh.
+ for(const [start,end,ahead] of [[0,6,2],[6,10,4],[10,12,8]]){
+  const window=[]
+  const offset=minute*12+Math.floor(catalog.length/ahead)
+  for(let i=start;i<end;i++){
+   const k=catalog[(offset+i)%catalog.length]
+   if(!planned.includes(k)&&smallBoard(k)&&compatible.has(sources[k])&&allowed.has(sources[k]))window.push(k)
+  }
+  extra.push(...window.sort((a,b)=>boardInfo(b)[3]-boardInfo(a)[3]))
  }
  return extra
 }

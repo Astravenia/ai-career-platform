@@ -77,3 +77,44 @@ test('Database planner respects active revision, grant scope, failure cooldown a
  await run("UPDATE accounts SET revision=2 WHERE id='u'")
  assert.deepEqual(await dueBoards(env,minute,at),planBoards(minute))
 })
+
+test('Volume ranks only eligible small boards in the same lookahead window',async()=>{
+ const {boardInfo}=await import('../public/catalog.mjs')
+ const n=Object.keys(sources).length
+ const ring=Array.from({length:Math.ceil(n/12)},(_,m)=>planBoards(m).slice(0,12)).flat().slice(0,n)
+ const supported=new Set(companies)
+ let changes=0,stableTies=0
+ for(let m=minute;m<minute+100;m++){
+  const planned=planBoards(m,companies)
+  const pool=standbyBoards(m,companies,planned)
+  const original=Array.from({length:12},(_,i)=>ring[(m*12+Math.floor(n/(i<6?2:i<10?4:8))+i)%n])
+  const allowed=k=>!planned.includes(k)&&smallBoard(k)&&supported.has(sources[k])
+  const size=k=>boardInfo(k)[3]
+  assert.deepEqual(new Set(pool),new Set(original.filter(allowed)))
+  let index=0
+  for(const segment of [original.slice(0,6),original.slice(6,10),original.slice(10)]){
+   const before=segment.filter(allowed)
+   const after=pool.slice(index,index+before.length)
+   index+=before.length
+   assert.deepEqual(new Set(after),new Set(before))
+   if(after[0]!==before[0])changes++
+   for(let j=1;j<after.length;j++){
+    assert.ok(size(after[j-1])>=size(after[j]))
+    if(size(after[j-1])===size(after[j])){
+     assert.ok(before.indexOf(after[j-1])<before.indexOf(after[j]))
+     stableTies++
+    }
+   }
+  }
+ }
+ assert.ok(changes>0&&stableTies>0)
+})
+test('Standby ranking cannot override exclusions, unseen-first priority or cooldowns',()=>{
+ const smaller=extra.at(-1)
+ const without=companies.filter(name=>name!==sources[extra[0]])
+ assert.deepEqual(standbyBoards(minute,without,plan),extra.slice(1))
+ const slots=[stamp(plan[12],1.5),...extra.slice(0,-1).map(k=>stamp(k,9))]
+ assert.equal(refillBoards(plan,extra,slots,at)[12],smaller)
+ assert.equal(refillBoards(plan,extra,[...slots,stamp('fail-'+smaller,1)],at)[12],extra[0])
+ assert.deepEqual(refillBoards(plan,extra,[stamp(plan[12],2),...extra.map(k=>stamp(k,3))],at),plan)
+})
