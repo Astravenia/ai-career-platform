@@ -70,8 +70,8 @@ test('Workday targeted search restores a buried job independently of current PDF
  assert.equal(dateMatches(job,'calendar',time),true)
  assert.equal(dateMatches(job,'1',time),false)
  assert.equal(dateMatches(job,'7',time),true)
- assert.equal((await db.prepare('SELECT COUNT(*) n FROM applications').first()).n,0)
- assert.equal((await db.prepare('SELECT COUNT(*) n FROM dispatches').first()).n,0)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM applications').bind().first()).n,0)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM dispatches').bind().first()).n,0)
 })
 test('No synthetic posting day on a failed request, no result on confirmed closure and bounded lookups',async()=>{
  for(const state of ['closed','missing','limited']){
@@ -135,4 +135,83 @@ test('A matching junior title takes precedence and other empty searches never br
  const jr={...item,title:'Junior Data Analyst'}
  assert.deepEqual(freshResults([item,jr],{query:'entry level data analyst'},time),{matches:[jr],alternatives:[]})
  assert.deepEqual(freshResults([item],{query:'business engineer'},time),{matches:[],alternatives:[]})
+})
+
+const multiple={...row,locationsText:'4 Locations'}
+const primary={...posting,location:'Seattle, WA'}
+test('Workday count-only sites need a dated open US detail and never create an application',async t=>{
+ const db=await fixture(t)
+ const request=async(url,o)=>o.method==='POST'
+  ?Response.json({total:1,jobPostings:[multiple]})
+  :Response.json({jobPostingInfo:primary})
+ for(const stamp of [time,time+60000])await refresh(db,'hpe',request,stamp)
+ const report=await inventory(db,time+60000,true)
+ assert.deepEqual(report.byChannel.workday,{boards:1,openings:1,dated:1,week:1,day:0})
+ const job=await db.prepare('SELECT location,url FROM jobs WHERE id=?').bind('hpe:R112').first()
+ assert.equal(job.location,primary.location)
+ assert.equal(job.url,primary.externalUrl)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM applications').bind().first()).n,0)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM dispatches').bind().first()).n,0)
+ assert(!compatibleCompanies.includes(sources.hpe))
+})
+test('Unresolved sites never escape on failure, mismatched detail, invalid dates or either search rate limit',async()=>{
+ for(const patch of [null,{location:null},{location:'4 Locations'},{location:'Toronto, Canada'},
+  {country:{descriptor:'Canada'}},{jobReqId:'different'},{externalUrl:'https://example.org/job'},
+  {title:'Other'},{posted:false},{canApply:false},{startDate:'2026-02-30'},{endDate:'2026-12-01'},{postedOn:'Posted Today'}]){
+  const rows=await fetchBoard('hpe',async(url,o)=>o.method==='POST'
+    ?Response.json({total:1,jobPostings:[multiple]})
+    :patch?Response.json({jobPostingInfo:{...primary,...patch}}):new Response(null,{status:503}),[],time)
+  assert.equal(rows.length,0)
+ }
+ for(const blocked of ['data','data analyst']){
+  let reads=0
+  const rows=await fetchBoard('hpe',async(url,o)=>{
+   if(o.method!=='POST'){reads++;return Response.json({jobPostingInfo:primary})}
+   return JSON.parse(o.body).searchText===blocked?new Response(null,{status:429}):Response.json({total:40,jobPostings:[multiple]})
+  },[],time)
+  assert.equal(reads,0)
+  assert.equal(rows.length,0)
+ }
+})
+test('Workday keeps two checks, prefers concrete locations on ties and ignores unrelated work',async()=>{
+ const calls=[]
+ const job=(id,title,locationsText)=>({...row,externalPath:'/job/Seattle/Role_'+id,bulletFields:[id],title,locationsText})
+ const page=[job('R1','Contract Analyst','Seattle, WA'),job('R2','Data Analyst','2 Locations'),
+  job('R3','Data Analyst','Seattle, WA'),job('R4','Data Analyst','3 Locations'),job('R5','Software Engineer','4 Locations')]
+ const rows=await fetchBoard('hpe',async(url,o)=>{
+  if(o.method==='POST')return Response.json({total:page.length,jobPostings:page})
+  const hit=page.find(j=>url.endsWith(j.externalPath))
+  calls.push(hit.bulletFields[0])
+  return Response.json({jobPostingInfo:{...primary,title:hit.title,jobReqId:hit.bulletFields[0],externalUrl:baseURL+hit.externalPath}})
+ },[],time)
+ assert.deepEqual(calls,['R3','R2'])
+ assert.deepEqual(rows.filter(j=>j.first_published).map(j=>j.id).sort(),['R2','R3'])
+ assert(!rows.some(j=>/Locations/.test(j.location.name)))
+})
+test('An ambiguous duplicate cannot replace a concrete US result even when targeted search is limited',async()=>{
+ for(const first of [true,false]){
+  const rows=await fetchBoard('hpe',async(url,o)=>{
+   if(o.method!=='POST')return new Response(null,{status:503})
+   const q=JSON.parse(o.body).searchText
+   if(q==='data analyst')return new Response(null,{status:429})
+   const hit=(q==='data')===first?row:multiple
+   return Response.json({total:40,jobPostings:[{...hit,title:'Data Scientist'}]})
+  },[],time)
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].location.name,row.locationsText)
+  assert.equal(rows[0].first_published,null)
+ }
+})
+test('A count alone cannot displace dated US listings even when it has a stronger title',async()=>{
+ const ids=[]
+ const known=id=>({...row,externalPath:'/job/Seattle/Analyst_'+id,bulletFields:[id],title:'Senior Data Analyst'})
+ const page=[multiple,known('R11'),known('R12')]
+ const rows=await fetchBoard('hpe',async(url,o)=>{
+  if(o.method==='POST')return Response.json({total:page.length,jobPostings:page})
+  const hit=page.find(j=>url.endsWith(j.externalPath))
+  ids.push(hit.bulletFields[0])
+  return Response.json({jobPostingInfo:{...primary,title:hit.title,jobReqId:hit.bulletFields[0],externalUrl:baseURL+hit.externalPath}})
+ },[],time)
+ assert.deepEqual(ids,['R11','R12'])
+ assert.deepEqual(rows.filter(j=>j.first_published).map(j=>j.id),ids)
 })

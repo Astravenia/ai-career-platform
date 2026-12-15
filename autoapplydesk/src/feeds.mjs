@@ -1,6 +1,7 @@
 import {provider,uuidPattern,upstreamSlug} from '../public/catalog.mjs'
 import {DAY,sourceDate} from '../public/freshness.mjs'
 import {dateLeverRows} from './lever-date.mjs'
+import {jobFamilies} from '../public/discovery.mjs'
 import {locationOK} from '../public/match.mjs'
 
 function usLocation(label,country,remote){
@@ -107,6 +108,10 @@ export function workdayDay(item,detail,now){
    !(sourceDate(detail.endDate+'T00:00:00+14:00',Number.MAX_SAFE_INTEGER)>now)))return null
  return midnight
 }
+// Count-only search rows have no usable location until an employer detail
+// confirms a US primary location. Never infer a country from the URL.
+const locationCount=name=>/^(?:[2-9]|[1-9]\d{1,3}) Locations$/i.test(name)
+const unresolved=j=>locationCount(j.location.name)
 async function workday(board,request,now){
  const queries=['data','analyst','machine learning','software engineer','business intelligence','analytics']
  const minute=Math.floor(now/60000)
@@ -115,18 +120,30 @@ async function workday(board,request,now){
  const good=pages.filter(p=>p.status==='fulfilled')
  if(!good.length)throw Error('Workday unavailable')
  // Broad searches on large tenants can bury every analyst behind page one.
+ let limited=pages.some(p=>p.status==='rejected'&&p.reason?.message==='Workday 429')
  const results=good.map(p=>p.value)
- if(good.length===2&&results[0].more&&!results.flat().some(j=>/\bdata analyst\b/i.test(j.title))){
-  try{results.push(await workdayPage(board,request,'data analyst'))}catch(error){if(error.message==='Workday 429')return Object.assign([...new Map(results.flat().map(j=>[j.id,j])).values()],{partial:true})}
+ if(good.length===2&&results[0].more&&!results.flat().some(j=>!unresolved(j)&&/\bdata analyst\b/i.test(j.title))){
+  try{results.push(await workdayPage(board,request,'data analyst'))}
+  catch(error){limited=error.message==='Workday 429'}
  }
- const items=[...new Map(results.flat().map(j=>[j.id,j])).values()]
+ // Prefer a concrete listing if the same requisition occurs in two queries.
+ const unique=new Map()
+ for(const j of results.flat())if(!unique.has(j.id)||!unresolved(j))unique.set(j.id,j)
+ const items=[...unique.values()]
+ if(limited)return Object.assign(items.filter(j=>!unresolved(j)),{partial:true})
  const {origin,tenant,site}=workdayRoot(board)
  const rank=j=>/\b(senior|sr|manager|lead|director|principal|staff)\b/i.test(j.title)?2:
   /\b(data analyst|data scientist|business analyst|operations? analyst|bi analyst)\b/i.test(j.title)?0:1
- const candidates=items.filter(j=>relativeDays(j.postedOn)!=null&&relativeDays(j.postedOn)<8&&
-  /analyst|analytics|data scien|engineer|business intelligence/i.test(j.title))
- candidates.sort((a,b)=>rank(a)-rank(b)||relativeDays(a.postedOn)-relativeDays(b.postedOn))
- if(pages.some(p=>p.status==='rejected'&&p.reason?.message==='Workday 429'))return Object.assign(items,{partial:true})
+ // Check known US sites first. Reserve remaining capacity for
+ // count-only data roles that could enter discovery after verification.
+ const candidates=items.filter(j=>{
+  const age=relativeDays(j.postedOn)
+  if(age===null||age>=8)return false
+  const families=jobFamilies(j.title)
+  return unresolved(j)?families.some(role=>role!=='Software Engineer'):families.length>0
+ })
+ candidates.sort((a,b)=>Number(unresolved(a))-Number(unresolved(b))||rank(a)-rank(b)||
+  relativeDays(a.postedOn)-relativeDays(b.postedOn))
  const closed=new Set()
  await Promise.allSettled(candidates.slice(0,2).map(async item=>{
   const path=item.publicUrl.slice((origin+'/'+site).length)
@@ -136,8 +153,12 @@ async function workday(board,request,now){
   if(info?.jobReqId===item.id&&info.externalUrl===item.publicUrl&&info.title===item.title&&
     (info.canApply===false||info.posted===false))closed.add(item.id)
   item.first_published=workdayDay(item,info,now)
+  if(unresolved(item)&&item.first_published&&typeof info.location==='string'){
+   const name=info.location.trim()
+   if(name.length<=200&&locationOK(name)&&!locationCount(name))item.location={name}
+  }
  }))
- return Object.assign(items.filter(j=>!closed.has(j.id)),{partial:true})
+ return Object.assign(items.filter(j=>!closed.has(j.id)&&!unresolved(j)),{partial:true})
 }
 async function workdayPage(board,request,searchText){
  const {origin,tenant,site}=workdayRoot(board)
@@ -145,12 +166,11 @@ async function workdayPage(board,request,searchText){
  if(!res.ok)throw Error('Workday '+res.status)
  const doc=await res.json()
  if(!Array.isArray(doc.jobPostings)||!Number.isInteger(doc.total))throw Error('Incomplete search')
- const items=[],ids=new Set()
+ const items=[]
  for(const j of doc.jobPostings){
   const path=j.externalPath||'',id=j.bulletFields?.[0]||path.split('_').pop(),name=j.locationsText||''
-  if(!/^\/job\/[\w.%,+()~-]+\/[\w.%,+()~-]+$/.test(path)||/\.\.|%2f|%5c|%25/i.test(path)||!/^[\w-]{1,100}$/.test(id)||ids.has(id)||!j.title||!locationOK(name))continue
+  if(!/^\/job\/[\w.%,+()~-]+\/[\w.%,+()~-]+$/.test(path)||/\.\.|%2f|%5c|%25/i.test(path)||!/^[\w-]{1,100}$/.test(id)||typeof j.title!=='string'||!j.title||typeof name!=='string'||(!locationOK(name)&&!locationCount(name)))continue
   if(/Posted 30\+ Days Ago/i.test(j.postedOn||''))continue
-  ids.add(id)
   items.push({id,title:j.title,location:{name},postedOn:j.postedOn,publicUrl:origin+'/'+site+path,first_published:null,requisition_id:id})
  }
  return Object.assign(items,{partial:true,more:doc.total>doc.jobPostings.length})
