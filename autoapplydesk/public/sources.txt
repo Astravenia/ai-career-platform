@@ -1,4 +1,4 @@
-AutoApplyDesk 0.22.1 · Public source directory
+AutoApplyDesk 0.22.2 · Public source directory
 Adapted from StoreSignal HQ, ATS Job Boards (2026-12 snapshot, CC BY 4.0).
 https://huggingface.co/datasets/storesignalhq/ats-job-boards
 Adapted from LastRoundAI Hiring Data, ATS Company Directory (2026-08, CC BY 4.0).

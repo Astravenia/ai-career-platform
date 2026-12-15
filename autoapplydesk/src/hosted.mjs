@@ -1,4 +1,5 @@
 import {provider,upstreamSlug,sources,validJobKey,compatibleCompanies} from '../public/catalog.mjs'
+import {verifyLeverDate} from './lever-date.mjs'
 import {normalizeFeed} from './feeds.mjs'
 import {hasDeclaration,checkPage} from './declarations.mjs'
 import {duties} from '../public/duties.mjs'
@@ -53,6 +54,7 @@ export async function hostedPlan(job,p,request=fetch){
  const [doc]=normalizeFeed(board,[raw])
  const original=ash?raw.jobUrl:raw.hostedUrl,apply=raw.applyUrl
  if(!doc||!original||original!==job.url||doc.publicUrl!==original||apply!==original+(ash?'/application':'/apply')||doc.title.trim()!==job.title.trim()||doc.location.name.slice(0,200)!==job.location)throw Error('changed')
+ if(!ash&&!doc.first_published)doc.first_published=await verifyLeverDate(board,raw,request)
  const description=ash?raw.descriptionPlain:[raw.descriptionPlain,...(raw.lists||[]).map(x=>x.content),raw.additionalPlain].join(' ')
  if(!rank({...job,evidence:duties(job.title,description)},p,[]))throw Error('changed')
  const manual=constraints(p,description)

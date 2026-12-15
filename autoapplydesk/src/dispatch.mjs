@@ -142,10 +142,12 @@ export async function dispatch(env,{prepare=plan,submit=deliver,owner=null,swept
  try{
   if(now-task.stamp>DAY||rev!==a.revision||!supported.includes(j.company)||!await guard())throw Error('paused')
   const f=await preflight(prepare,j,p,JSON.parse(task.answers))
+  if(mode==='schedule'&&j.channel==='lever'&&!f.source)throw Error('stale')
   if(f.source){
    const meta=await one(db,'SELECT * FROM posting_meta WHERE id=?',j.job)
    const src=identity(f.source),published=sourceDate(f.source.first_published)
    if(!meta||src.opening&&meta.opening&&src.opening!==meta.opening||src.req&&meta.req&&src.req!==meta.req)throw Error('changed')
+   if(mode==='schedule'&&j.channel==='lever'&&published!==meta.published)throw Error('stale')
    if(mode==='schedule'&&!published||published&&published<=Date.now()-(mode==='schedule'?AUTO_DAYS:MAX_DAYS)*DAY)throw Error('stale')
   }
   if(task.signature&&task.signature!==f.signature)throw Error('changed')

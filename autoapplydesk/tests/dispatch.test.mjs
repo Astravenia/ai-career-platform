@@ -764,3 +764,35 @@ test('Public priority refresh is bounded, idempotent, observes cooldowns and kee
  await processAccount(db,a.id,'scheduled')
  assert.equal((await one(db,'SELECT count(*) n FROM applications')).n,0)
 })
+
+test('Lever verification loss revokes timely status and a repost cannot reset an old opening',async()=>{
+ const {db,a}=await setup()
+ const board='palantir',id='50000000-0000-4000-b000-000000000001'
+ const row={id,title:'Data Analyst',location:{name:'Seattle'},publicUrl:'https://jobs.lever.co/palantir/'+id}
+ const store=async date=>{await storeBoard(db,board,[{...row,first_published:date}]);return (await matches(db,a))[0]}
+ assert.equal((await store(at(DAY))).timely,true)
+ assert.equal((await store(null)).timely,false)
+ assert.equal((await store(at(10*DAY))).timely,false)
+ assert.equal((await store(at(DAY))).timely,false)
+})
+
+test('Scheduled Lever dispatch requires the same verified publication date at preflight',async()=>{
+ const {sources,provider,upstreamSlug}=await import('../public/catalog.mjs')
+ const k=Object.keys(sources).find(k=>provider(k)==='lever'&&supported.includes(sources[k]))
+ const id='51000000-0000-4000-b000-000000000002',key=k+':'+id
+ for(const state of ['absent','undated','changed','same']){
+  const {db,env,a,allow,get}=await setup()
+  await allow()
+  const published=at(DAY),url='https://jobs.lever.co/'+upstreamSlug(k)+'/'+id
+  await storeBoard(db,k,[{id,title:'Data Analyst',location:{name:'Seattle'},publicUrl:url,first_published:published}])
+  await record(db,a,{...job,id:key,company:sources[k],url},'review','lever',newMatch,null,'a').run()
+  let checks=0,starts=0
+  const prepare=async()=>{checks++;return {ready:true,source:state==='absent'?undefined:{first_published:state==='same'?published:state==='changed'?at(2*DAY):null}}}
+  const submit=async(env,f,title,bytes,guard,commit)=>{starts++;assert.ok(await guard());assert.ok(await commit());return 'submitted'}
+  await dispatch(env,{prepare,submit})
+  await dispatch(env,{prepare,submit})
+  assert.equal(checks,1,state)
+  assert.equal(starts,state==='same'?1:0,state)
+  assert.equal(await get(),state==='same'?'submitted':'review',state)
+ }
+})

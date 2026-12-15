@@ -1,5 +1,8 @@
 import {provider,uuidPattern,upstreamSlug} from '../public/catalog.mjs'
-import {locationOK} from '../public/match.mjs'
+import {DAY,AUTO_DAYS} from '../public/freshness.mjs'
+import {leverURL,verifyLeverDate} from './lever-date.mjs'
+import {analystTitle} from '../public/duties.mjs'
+import {boardJobs,locationOK} from '../public/match.mjs'
 
 function usLocation(label,country,remote){
   const us=country && /^(US|USA|United States(?: of America)?)$/i.test(country)
@@ -60,7 +63,22 @@ export async function fetchBoard(board,request=fetch){
         if(!row||seen.has(row.id))throw Error('Incomplete Lever snapshot')
         seen.add(row.id);rows.push(row)
       }
-      if(page.length<100) return snapshotRows(board,rows)
+      if(page.length<100){
+        const items=snapshotRows(board,rows)
+        const byId=new Map(rows.map(r=>[r.id,r]))
+        const relevant=new Set(boardJobs(board,items).map(r=>r.id))
+        const todo=items.filter(j=>!j.first_published&&relevant.has(board+':'+j.id)&&leverURL(board,byId.get(j.id)))
+        const now=Date.now()
+        const hint=j=>{const t=byId.get(j.id).createdAt;return Number.isSafeInteger(t)&&t>0&&t<=now?t:0}
+        const priority=j=>4*Number(hint(j)>now-AUTO_DAYS*DAY)+Number(!/\b(?:sr|senior|staff|manager|director|principal|lead)\b/i.test(j.title))*2+Number(analystTitle(j.title)||/\b(?:data analyst|data scientist|business analyst|machine learning engineer)\b/i.test(j.title))
+        todo.sort((a,b)=>priority(b)-priority(a)||hint(b)-hint(a))
+        // Bound work even on very large boards. Detail failure leaves the
+        // complete listing intact and the corresponding date unverified.
+        await Promise.all(todo.slice(0,2).map(async j=>{
+          j.first_published=await verifyLeverDate(board,byId.get(j.id),request)
+        }))
+        return items
+      }
     }
     throw Error('Incomplete Lever snapshot')
   }

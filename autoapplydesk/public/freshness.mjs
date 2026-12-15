@@ -47,6 +47,7 @@ export function byFreshness(a,b,now){
 }
 export function dateLabel(j,now=Date.now()){
  if(!j.published)return 'Posting date unavailable'
+ if(j.url?.startsWith('https://jobs.lever.co/'))return !j.dated?'Posting date unverified':recency(j,now)===0?'Posted in the last 24h':eligible(j,now)?'Verified within 7 days':'Outside verified 7-day window'
  const days=Math.floor((now-j.published)/DAY)
  const label=days<1?'Posted in the last 24h':days===1?'Posted 1 day ago':'Posted '+days+' days ago'
  return label+' · '+new Date(j.published).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
