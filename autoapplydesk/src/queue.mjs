@@ -1,6 +1,6 @@
 import {leverHistory} from './lever-date.mjs'
 import {initializeBoards} from './bootstrap.mjs'
-import {compatibleCompanies} from '../public/catalog.mjs'
+import {compatibleCompanies,smallBoard} from '../public/catalog.mjs'
 import {liveGate,liveArgs} from './postings.mjs'
 import {fetchBoard} from './feeds.mjs'
 import {provider} from '../public/catalog.mjs'
@@ -120,14 +120,61 @@ export function planBoards(minute,companies=[],turn=minute){
  for(let i=0;chosen.size<18;i++)chosen.add(catalog[(opposite+i)%catalog.length])
  return [...chosen]
 }
-export async function scheduledBoards(db,minute,at){
+// Sample three distances ahead so one completed half-sweep cannot exhaust the pool.
+// This is only a hiring-volume proxy. Company headcount is unknown.
+export function standbyBoards(minute,companies,planned){
+ if(companies.length<=6)return []
+ const allowed=new Set(companies)
+ const extra=[]
+ for(let i=0;i<12;i++){
+  const ahead=i<6?2:i<10?4:8
+  const k=catalog[(minute*12+Math.floor(catalog.length/ahead)+i)%catalog.length]
+  if(!planned.includes(k)&&smallBoard(k)&&compatible.has(sources[k])&&allowed.has(sources[k]))extra.push(k)
+ }
+ return extra
+}
+async function scheduledPlan(db,minute,at){
  // Select just one list. Never load all users' JSON into a Worker.
  const active=' FROM permits p JOIN accounts a ON a.id=p.uid AND a.revision=p.revision AND a.current_pdf=p.pdf WHERE a.enabled=1 AND p.since<=? AND p.expires>?'
  const {n}=await one(db,'SELECT count(*) n'+active,at,at)
- if(!n)return planBoards(minute)
+ if(!n)return {planned:planBoards(minute),standby:[]}
  const row=await one(db,'SELECT p.companies'+active+' ORDER BY p.uid LIMIT 1 OFFSET ?',at,at,minute%n)
  const companies=JSON.parse(row?.companies||'[]')
- return planBoards(minute,Array.isArray(companies)?companies:[],Math.floor(minute/n))
+ const list=Array.isArray(companies)?companies:[]
+ const planned=planBoards(minute,list,Math.floor(minute/n))
+ return {planned,standby:standbyBoards(minute,list,planned)}
+}
+export async function scheduledBoards(db,minute,at){
+ return (await scheduledPlan(db,minute,at)).planned
+}
+// Keep every broad slot. A recent public refresh in the six focused slots
+// may yield to an older small board on the same grant. Never swap a failure
+// for another site or use a missing timestamp as evidence of success.
+export function refillBoards(planned,standby,stamps,at){
+ const hour=3600000
+ const values=new Map(stamps.map(({k,v})=>[k,v]))
+ const last=k=>values.get(k)??0
+ // Leave failed sites to the primary rotation for a day. Unseen sites
+ // precede older successes. For ties keep the farthest lookahead first.
+ const cold=standby.filter(k=>last(k)<=at-8*hour&&last('fail-'+k)<=at-DAY)
+ cold.sort((a,b)=>Number(values.has(a))-Number(values.has(b)))
+ const queue=[]
+ for(const [i,k] of planned.entries()){
+  const seen=last(k)
+  if(i>=12&&cold.length&&seen>at-6*hour&&seen<=at&&last('fail-'+k)<seen){
+   queue.push(cold.shift())
+  }else if(seen<=at-hour)queue.push(k)
+ }
+ return queue
+}
+export async function dueBoards(env,minute,at){
+ const db=env.DB
+ const {planned,standby}=env.HIGH_CAPACITY==='1'?{planned:rotation(minute),standby:[]}:
+  env.TASKS?await scheduledPlan(db,minute,at).catch(()=>({planned:planBoards(minute),standby:[]})):
+  {planned:budgetRotation(minute),standby:[]}
+ const keys=standby.length?[...planned,...standby,...planned.slice(12).concat(standby).map(k=>'fail-'+k)]:planned
+ const stamps=await all(db,"SELECT k,v FROM meta WHERE k IN (SELECT value FROM json_each(?))",JSON.stringify(keys))
+ return refillBoards(planned,standby,stamps,at)
 }
 export async function indexBoards(db){
  if(await one(db,"SELECT 1 FROM meta WHERE k='idx-020'"))return
@@ -150,10 +197,7 @@ export async function tick(env,at=Date.now(),publish=null){
   try{await initializeBoards(db,{},Date.now())}catch{console.warn('Public sample sync incomplete')}
  }
  await indexBoards(db)
- const dueBoards=env.HIGH_CAPACITY==='1'?rotation(claimed.v):env.TASKS?await scheduledBoards(db,claimed.v,at).catch(()=>planBoards(claimed.v)):budgetRotation(claimed.v)
- const stamps=await all(db,"SELECT k,v FROM meta WHERE k IN (SELECT value FROM json_each(?))",JSON.stringify(dueBoards))
- const recent=new Set(stamps.filter(x=>x.v>at-3600000).map(x=>x.k))
- const queue=dueBoards.filter(b=>!recent.has(b))
+ const queue=await dueBoards(env,claimed.v,at)
  // Three fetches at a time. One employer's outage does not block other sites.
  const lane=async()=>{while(queue.length){
   const b=queue.shift()

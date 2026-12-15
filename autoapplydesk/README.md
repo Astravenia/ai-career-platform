@@ -35,6 +35,12 @@ The optional Chromium suite requires a local Chromium executable and Playwright 
     npm install --prefix "$browser_dir" --ignore-scripts --no-save playwright@1.62.1
     NODE_PATH="$browser_dir/node_modules" CHROMIUM_BIN=/usr/bin/chromium node --test tests/refill.chromium.mjs
 
+### Board coverage replay
+
+Run `node scripts/replay-coverage.mjs` for a deterministic offline comparison using the packaged directory and a simulated grant covering every supported company. The first pass assumes successful reads. The second pass simulates an outage at every tenth source. Neither pass measures live vacancies or submissions. Run `DESK_COVERAGE_D1=1 node --test tests/coverage.test.mjs` to verify the planner on a disposable local database.
+
+The standard distributed scheduler preserves 12 rotating directory slots. In the other six slots, a successful refresh less than six hours old can yield to a board in the same selected company list with no successful refresh for at least eight hours. A standby board must have 1–50 listings in the directory snapshot and no recorded failure within a day. This measures listing volume only. The normal rotation still checks failed sources. The scanner checks up to 12 standby boards through the existing metadata query. It can use previously idle slots, so actual reads may increase even though the 18-board cap stays fixed. The low-budget and high-capacity rotations are unchanged.
+
 ## Deploy your own instance
 
 1. Review src/google.mjs and src/worker.mjs. Replace the canonical app and preview hosts with domains you control. Review links and operator contacts in public/index.html, public/desk.mjs, public/privacy.html, the remaining public files and host-specific tests. Use your own brand and privacy notice.
