@@ -1,0 +1,755 @@
+import {privacyOptions,processingPolicies} from './privacy-options.mjs'
+import {annual,yn,noticeRules,kbra} from './answers.mjs'
+import {suggest,coverLetter} from './assistant.mjs'
+import {readResume,showDraft,printDraft} from './tailor.mjs'
+import {report,weeklyCSV,listingNote,reason} from './report.mjs'
+import {totals,onHold,recordState} from './progress.mjs'
+import {provider} from './catalog.mjs'
+import {searchJobs} from './discovery.mjs'
+import {sources} from './match.mjs'
+import {dateLabel,eligible} from './freshness.mjs'
+import {policy,permitted,maxAuto,companyNames,supported} from './policy.mjs';
+import {roles,skills} from './match.mjs';
+const $=id=>document.getElementById(id),app=$('app'),modal=$('modal');
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const logo='<a href="'+(location.hostname==='app.autoapplydesk.com'?'https://autoapplydesk.com/':'/')+'"><img src="/wordmark.svg" width="193" alt="AutoApplyDesk"></a>';
+const paths={Overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',Jobs:'M11 3a8 8 0 1 0 0 16a8 8 0 1 0 0-16 M17 17l5 5',Applications:'M3 6h18v15H3z M8 6V3h8v3 M3 12h18 M10 12v2h4v-2',Resumes:'M5 2h9l5 5v15H5z M14 2v6h5 M9 12h6 M9 16h5',Settings:'M3 7h4m4 0h10 M3 17h10m4 0h4 M7 5h4v4H7z M13 15h4v4h-4z',Exit:'M12 4H4v16h8 M10 12h12m-5-5 5 5-5 5',Upload:'M3 15v6h18v-6 M12 16V3 M6 9l6-6 6 6'};
+const icon=(n,size=18)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[n]+'"/></svg>';
+const btn=(label,act,style='btn',id='')=>'<button class="'+style+'" data-do="'+act+'" data-id="'+esc(id)+'">'+label+'</button>';
+const nice=t=>t?new Date(t).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Not run yet';
+const names={queued:'Queued',filling:'Checking form',sending:'Submitting',submitted:'Site confirmed',confirmed:'Email confirmed',uncertain:'Check receipt',review:'Held after check',saved:'Saved / not checked',reported:'Submitted by you',test:'Test only',interview:'Interview',closed:'Closed'};
+const tag=a=>'<span class="pill '+({confirmed:'green',submitted:'green',uncertain:'amber',review:'amber',saved:'gray',test:'gray',interview:'green',closed:'gray'}[recordState(a)]||'')+'">'+names[recordState(a)]+'</span>'+(a.outcome?'<span class="pill '+(a.outcome==='interview'?'green':'gray')+'">'+(a.outcome==='interview'?'Interview email':'Rejection email')+'</span>':'')
+let returnApplication=null
+let data,page='Overview',demo=document.documentElement.dataset.demo==='public'||location.hash==='#demo',filter='',toastTimer;
+function notify(s){const el=$('toast');el.textContent=s;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.hidden=true,4200)}
+const params=new URLSearchParams(location.search),draft=params.get('candidate')
+const scopedAPI=draft&&/^[a-f0-9-]{36}$/.test(draft)?'/api/c/'+draft+'/':'/api/'
+const selfURL=draft?'/desk?candidate='+encodeURIComponent(draft):'/desk'
+async function api(route,payload,headers={}){
+ if(demo)throw Error('Sample workspace only. Sign in to access your own data.')
+ if(params.has('candidate')&&scopedAPI==='/api/')throw Error('Invalid candidate.')
+ const prefix=['login','config','logout'].includes(route)?'/api/':scopedAPI
+ const opt=payload?{method:'POST',headers:{'Content-Type':'application/json','X-Desk':'1',...(data?.context&&!['login','logout'].includes(route)?{'X-Workspace':data.context}:{}),...headers},body:payload instanceof File?payload:JSON.stringify(payload)}:{};
+ const r=await fetch(prefix+route,opt),o=await r.json();
+ if(!r.ok&&o.code==='capacity'&&Number.isSafeInteger(o.resetAt))throw Error(o.error+' Next quota reset · '+new Date(o.resetAt).toLocaleString())
+ if(!r.ok){if(r.status===401&&route!=='login')await signIn();throw Error(o.error||'Please try again.')}return o
+}
+const answerLink=['#answers','#answers-kbra','#privacy-options'].includes(location.hash)?location.hash:''
+try{if(!demo&&answerLink)sessionStorage.setItem('answerLink',answerLink)}catch{}
+const authStatus=new URLSearchParams(location.search).get('auth');
+const messages={candidate:'Choose the Google account listed on the candidate draft. No transfer took place.',linked:'Gmail connected. You can disconnect at any time.',cancelled:'Google access was cancelled.',state:'This sign-in expired. Please start again.',scope:'Gmail permission was not granted. Reconnect to try again.',verify:'Use a verified Google account.',beta:'This account is not on the private beta list.',mismatch:'Choose the Gmail address saved in your application preferences.',exchange:'Could not finish Google authorization. Please try again.'};
+if(authStatus&&!demo)history.replaceState(null,'',selfURL);
+async function signIn(){
+ const cfg=await api('config');data=null;
+ app.innerHTML='<main class="center"><section class="panel login">'+logo+'<h1>Open your workspace</h1><p>Free and open source · '+(cfg.open?'Open registration':'Hosted access by invitation')+' · <a href="/AutoApplyDesk-Source.zip" download>Source</a></p><p>Use the same Google account on any device. Your resume, preferences and history stay together.</p>'+(cfg.google?'<button class="btn primary" id="googleLogin">Continue with Google →</button><p class="mini">Sign-in only shares your identity and email. Connect Gmail separately if you want receipt matching.</p>':'<a class="btn primary" href="https://app.autoapplydesk.com/desk">Sign in on AutoApplyDesk →</a>')+'<details><summary>Use a private access key</summary><form id="login"><label>Private access key<input name="key" type="password" maxlength="128" autocomplete="current-password" required></label><button class="btn">Sign in →</button></form></details><p class="error" id="error">'+esc(messages[authStatus]||'')+'</p><div class="row"><a class="textlink" href="/demo" id="try">Try without signing in →</a><a href="/privacy" class="mini">Data & privacy</a></div></section></main>';
+ const go=async(b,input)=>{b.disabled=true;try{const out=await api('login',input);location.href=out.url||'/desk'}catch(e){$('error').textContent=e.message;b.disabled=false}};
+ if($('googleLogin'))$('googleLogin').onclick=e=>go(e.currentTarget,{google:true});
+ $('login').onsubmit=e=>{e.preventDefault();go(e.submitter,{key:e.target.key.value})}
+}
+function inbox(){
+ if(demo||!data.google)return '';
+ const m=data.mailbox;
+ return '<section class="panel block"><div class="row"><h2>Gmail receipts</h2><span class="pill '+(m?.state==='linked'?'green':'gray')+'">'+(m?.state==='expired'?'Reconnect':m?.state==='retry'?'Retry pending':m?'Connected':'Optional')+'</span></div><p>'+(m?esc(m.email)+' · '+m.total+' matched · Last check '+nice(m.checked):'Google grants read-only access to the entire mailbox. We check recent application confirmation headers for tracked roles. We never send or delete mail.')+'</p><div class="actions">'+(!m||m.state==='expired'?btn(m?'Reconnect Gmail':'Connect Gmail','connect','btn primary'):btn('Check now','sync'))+(m?btn('Disconnect','unlink','textlink'):'')+'</div>'+(m&&!data.managed?'<p class="mini">Also match interview and rejection subjects for tracked roles from the last 45 days. No message bodies or attachments are read.</p>'+btn(data.track?'Stop tracking outcomes':'Track interview and rejection emails','outcomes','textlink'):'')+'<p class="mini">A dedicated job-search account is recommended. During testing Google may require reconnection after 7 days. <a href="/privacy">Privacy</a></p></section>'
+}
+function sample(){
+ const now=Date.now(),day=86400000,company=['Stripe','Figma','Airbnb'];
+ const jobs=Array.from({length:15},(_,i)=>({id:String(i),company:company[i%3],location:['Seattle, WA','New York, NY','US Remote'][i%3],title:['Data Analyst, Growth','Product Data Scientist','Analytics Engineer','Data Analyst, Payments','Data Scientist, Platform','Data Analyst, Marketing','Business Data Analyst'][i%7],score:94-i,reason:'US · SQL · Python',published:now-([0.3,2,11][i%3])*day,dated:1,created:now-Math.floor(i/2.2)*day,pdf:'sample',detail:'Illustrative data for the demo. No application was submitted.',channel:'example',status:['review','reported','interview','review','reported'][i%5]}));
+ return {supported,mailbox:{state:'linked',email:'alex@example.org'},profile:{first:'Alex',last:'Chen',phone:'2065550100',name:'Alex Chen',email:'alex@example.org',roles:['Data Analyst','Data Scientist'],level:'graduate',daily:5,city:'',work:'yes',sponsor:'yes',remote:'any'},apps:jobs.slice(0,12),recs:jobs.slice(12),files:[{id:'sample',filename:'Alex-Chen-Data.pdf',created:now-8*day,skills:'["SQL","Python","Tableau"]'}],enabled:true,current:'sample',last:now-9*60000,meta:{tick:now-60000,stripe:now-900000},log:[{at:now-9*60000,trigger:'scheduled',summary:'2 added for review'}]}
+}
+let lastPermit,permitView
+function rowReason(j){
+ if(lastPermit!==data.permit){
+  lastPermit=data.permit
+  permitView=lastPermit?{...lastPermit,firms:new Set(JSON.parse(lastPermit.companies))}:null
+ }
+ if(onHold(j))return j.detail||reason(j,permitView)
+ if(j.status!=='review')return ''
+ if(!data.enabled&&j.detail?.startsWith('Matched your search.'))return 'Search paused'
+ return reason(j,permitView)
+}
+function item(j,recs=false){
+ return '<div class="entry"'+(recs?' data-posting="'+esc(j.id)+'"':'')+'><div class="company"><span class="tile '+esc(j.company.toLowerCase().split(' ')[0])+'">'+esc(j.company[0])+'</span><div><strong>'+esc(j.title)+'</strong><span class="mini">'+esc(j.company)+' · '+esc(j.location)+'</span>'+(j.channel==='sandbox'?'':'<span class="mini posted">'+esc(dateLabel(j))+(recs?' · '+esc(listingNote(j,supported)):j.status==='review'?' · '+esc(rowReason(j)):'')+'</span>')+(recs?'<span class="mini">'+esc(j.reason)+'</span>':'')+'</div></div><div class="actions">'+(recs?'<span class="pill">'+(j.explore?'Explore':j.score+' fit')+'</span>':tag(j))+btn('Details →',recs?'job':'detail','textlink subtle',j.id)+'</div></div>'
+}
+function empty(h,p,act,label){return '<div class="empty"><h3>'+h+'</h3><p>'+p+'</p>'+(act?btn(label,act):'')+'</div>'}
+function schedule(){
+ const a=data.enabled,ready=data.profile&&data.current;
+ return '<div class="panel block"><div class="row"><h2>Scheduled search</h2><span class="pill '+(a?'green':'gray')+'">'+(a?'● On':'Paused')+'</span></div><p>'+(ready?(data.permit?'Checks new matches and fills open slots. ':'Up to '+data.profile.daily+' new roles per UTC day. ')+(data.permit?'Pausing search also pauses auto-apply.':'Search alone saves matches for review.'):'Upload your resume and finish your preferences to start.')+'</p><div class="sep"></div><p class="mini">Last search · '+nice(data.last)+'</p><p class="mini">Scheduler · '+nice(data.meta.tick)+'</p><br><div class="actions">'+(ready?btn(a?'Pause search':'Enable search','toggle',a?'btn':'btn primary')+(a?btn('Run now','run','textlink'):''):btn('Set up your desk',data.current?'Settings':'Resumes','btn primary'))+'</div></div>'
+}
+function privacySetup(p){
+ return '<div id="privacyChoices" class="wide section16"><h3>Privacy preferences</h3><p>Choose once for supported Greenhouse questions. These choices apply only to applications you authorize. Leave unchecked to review each request.</p>'+
+ Object.entries(privacyOptions).map(([k,label])=>'<label class="ticks"><input type="checkbox" name="privacy_'+k+'" '+(p.privacyOptions?.[k]?'checked':'')+'>'+esc(label)+'</label>').join('')+
+ '<details><summary>What can be answered automatically?</summary><p>Only explicit evaluation-only consent and these processing acknowledgments. Other purposes, storage for future jobs, new terms and statements that you have read a notice stay in review. The search continues with other eligible jobs.</p>'+
+ Object.values(processingPolicies).map(x=>'<p>'+esc(x.label)+' <a class="textlink" target="_blank" rel="noopener noreferrer" href="'+esc(x.link)+'">View policy ↗</a></p>').join('')+'</details></div>'
+}
+function noticeInbox(){
+ const groups=Object.entries(data.noticeInbox||{})
+ if(!groups.length)return ''
+ const total=groups.reduce((n,[,ids])=>n+ids.length,0)
+ return '<section class="panel block privacy17"><div class="row"><h2>Privacy notices</h2><span class="pill amber">'+total+' pending</span></div>'+
+ '<p>Auto-apply continues with other jobs. Read the linked documents, then select the statements that apply. Each selection covers that employer’s unchanged notice for eligible applications.</p>'+
+ '<form id="notice-batch">'+groups.map(([board,ids])=>{
+  const rule=noticeRules[board]
+  return '<div class="notice-item"><b>'+esc(rule.company)+' · '+ids.length+' pending</b><p class="mini">'+esc(data.apps.filter(j=>ids.includes(j.id)).map(j=>j.title).join(' · '))+'</p><p>'+noticeLinks(board)+'</p><p class="mini">'+esc(rule.prompt)+'</p><label class="ticks"><input type="checkbox" disabled name="'+board+'">'+esc(rule.scope)+'</label><p class="mini" role="status">Checking current version…</p></div>'
+ }).join('')+'<p class="mini">Selected jobs return to automatic checks under the existing schedule and limit. You can revoke saved confirmations in Settings.</p><button class="btn primary" disabled>Confirm selected notices & resume checks</button><p class="error" role="alert"></p></form></section>'
+}
+function bindNoticeInbox(){
+ const form=$('notice-batch')
+ if(!form)return
+ const button=form.querySelector('button'),revision=data.revision
+ const refresh=()=>{button.disabled=!form.querySelector('input:checked:not(:disabled)')}
+ for(const input of form.querySelectorAll('input')){
+  input.onchange=refresh
+  const msg=input.closest('.notice-item').querySelector('[role=status]')
+  api('notice?board='+encodeURIComponent(input.name)).then(({version})=>{
+   if(!version)throw Error()
+   input.value=version;input.disabled=false;msg.textContent=''
+  }).catch(()=>{msg.textContent='Unable to check the version. Refresh later or review the job separately.'})
+ }
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  const versions=Object.fromEntries(new FormData(form))
+  if(!Object.keys(versions).length)return
+  button.disabled=true
+  try{
+   const result=await api('confirm-notices',{versions,accept:true,revision})
+   await load();notify(result.count+' returned for automatic checks. No submission counted yet.')
+  }catch(err){form.querySelector('[role=alert]').textContent=err.message;refresh()}
+ }
+}
+function weekly(){
+ const r=report(data.apps,data.permit)
+ const lag=key=>!data.meta?.[key]||Date.now()-data.meta[key]>600000
+ const warning=demo||!data.enabled?'':lag('tick')?'Search scheduler delayed. New matches may be missing.':data.permit&&lag('dispatch-tick')?'Application queue delayed. Check receipts before trying again.':''
+ const latest=data.log?.find(l=>l.summary.includes('direct matches')||l.summary.includes('role matches'))
+ return '<section class="panel block weekly"><div class="row"><h2>Last 7 days · UTC</h2>'+btn('Weekly CSV','weekly')+'</div>'+
+ (warning?'<p role="alert"><strong>'+esc(warning)+'</strong></p>':'')+
+ '<p>'+(r.rate===null?'No completed automated checks yet.':r.success+' confirmed automatic submissions from '+r.checked+' completed checks ('+r.rate+'%).')+' The rate includes holds and uncertain sends. It excludes unattempted roles.</p>'+
+ (latest?'<p class="mini">'+esc(nice(latest.at)+' · '+latest.summary)+'</p>':'')+
+ '<div class="scroller"><table><thead><tr><th>Date</th><th>Auto</th><th>Site</th><th>Email</th><th>Held</th><th>Saved</th><th>Uncertain</th><th>Interview</th><th>Rejection</th></tr></thead><tbody>'+
+ r.days.map(d=>'<tr><th>'+d.date.slice(5)+'</th>'+['auto','sites','email','review','saved','uncertain','interviews','rejections'].map(k=>'<td>'+d[k]+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+
+ '<p class="mini">Site and email can overlap. Held means a check stopped before submission. Saved includes bookmarks and pending matches. Both use the latest record update. Mail outcomes are suggestions based on authenticated subject lines. Check your inbox for details. Auto includes site or email evidence. Imported reports alone do not count.</p>'+
+ '<p class="mini">Days with automatic checks · '+r.activeDays+'/7　Sent within 24h · '+r.firstDay+'　Days above 20 automatic sends · '+r.overLimit+'</p>'+
+ '<p class="mini">Potential repeats · '+r.repeats+'　Sent at 7+ days · '+r.stale+'　Unknown age at send · '+r.unknown+'</p>'+
+ (Object.keys(r.groups).length?'<details><summary>Why jobs were held or saved</summary>'+Object.entries(r.groups).sort((a,b)=>b[1]-a[1]).map(([k,n])=>'<div class="entry"><span>'+esc(k)+'</span><b>'+n+'</b></div>').join('')+'</details>':'')+'</section>'
+}
+function services(){
+ if(data.managed||demo||!data.identity)return ''
+ return '<section class="panel block"><h2>Operator access</h2><p>Give another verified account time-limited access to recent job statuses, search refresh and emergency pause. Only you can edit answers, change scope, connect Gmail or authorize applications.</p>'+btn('Manage access','access')+'</section>'
+}
+async function permissions(){
+ const info=await api('access',{action:'list'})
+ modal.innerHTML='<div class="row"><h2>Operator access</h2>'+btn('Close ×','close','textlink')+'</div><p>Operators see the last 50 company names, job titles and statuses. They can refresh an enabled search or pause auto-apply. No files, answers, mailbox or submission controls are shared.</p>'+
+ info.mine.map(x=>'<div class="entry"><span>'+esc(x.email)+' · through '+nice(x.expires)+(x.last_used?' · last used '+nice(x.last_used):'')+'</span>'+btn('Revoke','revoke','btn',x.id)+'</div>').join('')+
+ '<form class="setup" id="grant20"><label class="wide">Operator’s verified Google email<input type="email" name="email" required></label><label>Duration<select name="days"><option>7</option><option>30</option><option>90</option></select></label><button class="btn primary">Grant access</button><p class="wide" role="alert"></p></form>'+
+ (info.clients.length?'<h3>Shared with me</h3>'+info.clients.map(x=>'<div class="entry"><span>'+esc(x.email)+' · '+nice(x.expires)+'</span>'+btn('View status','inspect','btn',x.id)+'</div>').join(''):'')+'<div id="shared20"></div>'
+ if(!modal.open)modal.showModal()
+ $('grant20').onsubmit=async e=>{
+  e.preventDefault()
+  const b=Object.fromEntries(new FormData(e.target))
+  if(!confirm('Share tracking and pause controls with '+b.email+' for '+b.days+' days?'))return
+  try{await api('access',{...b,days:Number(b.days),action:'grant',confirm:true});await permissions()}catch(err){$('grant20').querySelector('[role=alert]').textContent=err.message}
+ }
+}
+async function showOps(result){
+ const r=result||await api('operations')
+ const stat=r.stats
+ const n=x=>Number(x||0).toLocaleString('en-US')
+ const rate=r.checks?Math.round(r.success/r.checks*1000)/10+'%':'No completed checks'
+ const pulse=k=>!stat[k]?'No signal':nice(stat[k])+(r.at-stat[k]>600000?' · delayed':'')
+ const pct=100*(stat.launches||0)/r.dailyLaunchLimit
+ const block=(name,entries)=>'<h3>'+name+'</h3>'+entries.map(([k,v])=>'<div class="entry"><span>'+esc(k)+'</span><strong>'+esc(v)+'</strong></div>').join('')
+ const warn=[pct>=80?'Browser usage above 80%':null,stat.errors?'Task errors recorded':null,r.uncertain?'Check uncertain sends':null,r.disconnected?'Mailbox attention required':null,...['tick','dispatch-tick'].filter(k=>!stat[k]||r.at-stat[k]>600000).map(k=>'Delayed · '+k)].filter(Boolean)
+ modal.innerHTML='<div class="row"><h2>Operations</h2>'+btn('Close ×','close','textlink')+'</div><p>UTC day · '+esc(new Date(r.at).toISOString().slice(0,10))+' · '+(r.distributed?'Cloudflare Queues':'Direct scheduling')+'</p>'+
+ (warn.length?'<p role="alert" class="notice">'+esc(warn.join(' · '))+'</p>':'')+
+ block('Pilot activity',[['Workspaces, including drafts',n(r.users)],['Scheduled searches',n(r.searches)],['Unexpired grants',n(r.permits)],['Verified automatic sends',n(r.success)],['Completed checks',n(r.checks)],['Automation rate',rate],['Needs review after check',n(r.holds)],['Uncertain',n(r.uncertain)]])+
+ block('Service health',[['Search cycle',pulse('tick')],['Dispatch cycle',pulse('dispatch-tick')],['Last message processed',nice(stat['consumer-tick'])||'Idle'],['Published',n(stat.published)],['Processed',n(stat.done)],['Ignored duplicates',n(stat.duplicate)],['Expired or skipped',n((stat.expired||0)+(stat.skipped||0))],['Task errors',n(stat.errors)],['Mailboxes requiring attention',n(r.disconnected)]])+
+ block('Browser usage',[['Starts',n(stat.launches)+' / '+n(r.dailyLaunchLimit)],['Session seconds',n(r.seconds)],['Estimated time cost','$'+(r.seconds*0.09/3600).toFixed(4)]])+
+ '<progress max="100" value="'+Math.min(100,pct)+'"></progress><p class="mini">Time cost uses $0.09 per browser hour before included hours. It excludes concurrency, storage, requests, and other charges. This is not a bill.</p>'+
+ (r.secondsByUser.length?block('Highest usage · anonymous',r.secondsByUser.map((s,i)=>['Workspace '+(i+1),n(s)+'s · $'+(s*0.09/3600).toFixed(4)])):'')+
+ '<h3>Free registration · '+esc(r.signup)+'</h3>'+(r.signup==='Open'?'<p>Anyone with a verified Google account can register. The public demo requires no account. Gmail access is separate.</p>':'<p>Allow an email to register with Google for 14 days. Existing testers retain access. No email is sent. Google testing restrictions still apply. Withdrawing a dashboard invitation blocks the next login through that invitation.</p><form id="invite21" class="setup"><label class="wide">Google email<input type="email" name="email" required maxlength="254"></label><button class="btn primary" value="invite">Allow registration</button><button class="btn" value="withdraw">Withdraw invite</button></form><p id="answer21" role="status"></p>')+btn('Refresh metrics','ops','textlink')
+ if(!modal.open)modal.showModal()
+ if(!$('invite21'))return
+ $('invite21').onsubmit=async e=>{
+  e.preventDefault()
+  const b=e.submitter
+  if(!b)return
+  b.disabled=true
+  try{
+   const kind=b.value
+   const res=await api('operations',{email:new FormData(e.target).get('email'),kind})
+   await showOps(res);$('answer21').textContent=kind==='invite'?'Registration enabled.':'Invitation withdrawn.'
+  }catch(err){if($('answer21'))$('answer21').textContent=err.message}
+  finally{b.disabled=false}
+ }
+}
+function heldChecks(jobs){
+ const stopped=jobs.filter(onHold).sort((a,b)=>b.updated-a.updated)
+ if(!stopped.length)return ''
+ return '<section class="panel block"><div class="row"><h2>Held after check · '+stopped.length+'</h2>'+(demo||data.managed?'':btn('Refresh reasons','refresh-holds','textlink'))+btn('View holds','held-list','textlink')+'</div><p class="mini">No confirmed submission. The search continues while slots are available.</p><div class="list">'+stopped.slice(0,4).map(j=>item(j)).join('')+'</div></section>'
+}
+function overview(){
+ const jobs=data.apps.filter(j=>j.channel!=='sandbox');
+ const count=totals(jobs)
+ const stats=[['Successful submissions',count.success],['Email confirmations',count.email],['Held after check',count.review],['Uncertain',count.uncertain]]
+ const goal=data.permit?.limit_n
+ const progress='<div class="progress15"><div class="row"><strong>Auto-apply today · UTC</strong><b>'+count.today+(goal?' / '+goal:'')+' submitted</b></div>'+(goal?'<progress max="'+goal+'" value="'+Math.min(count.today,goal)+'"></progress>':'')+'<p class="mini">'+count.held+' reserved pending confirmation · '+count.processing+' processing. A check that stops before submission frees a slot. Site or email confirmation counts once.</p></div>'
+ const days=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-6);return {label:d.toLocaleDateString('en-US',{weekday:'short'}),n:jobs.filter(j=>new Date(j.created).toDateString()===d.toDateString()).length}});
+ const bars=days.map(d=>'<div class="bar">'+d.n+'<i style="height:'+Math.max(2,d.n/Math.max(1,...days.map(x=>x.n))*80)+'%"></i><span>'+d.label+'</span></div>').join('');
+ return (data.admin?'<div class="notice">Free hosted pilot · '+btn('Operations','ops','textlink')+'</div>':'')+
+ (!data.managed&&(!data.current||!data.profile)?'<div class="notice"><b>Get started</b>　1. Upload PDF　 →　2. Save reusable answers　 →　3. Connect Gmail　 →　4. Enable auto-apply</div>':'')+
+ (data.permit&&data.mailbox?.state!=='linked'?'<div class="notice">Mailbox unavailable. Sending is blocked until the connection is restored. Review your authorization after reconnecting.</div>':'')+
+ (data.profile&&!data.profile.sponsorNow?'<div class="notice">Save recurring answers once for future applications. '+btn('Complete profile','Settings','textlink')+'</div>':'')+
+ '<div class="stats panel">'+stats.map(([s,n])=>'<div class="stat">'+s+'<strong>'+n+'</strong></div>').join('')+'</div><p class="mini statusnote">All time · '+count.site+' confirmed on site. '+count.saved+' saved without a completed check. Only stopped checks count as holds. Email confirmations may overlap. Tests and unverified self-reports are excluded.</p>'+progress+noticeInbox()+controls()+heldChecks(jobs)+weekly()+'<div class="columns"><div class="panel block chartbox"><h2>Jobs added</h2><p>Last 7 days · test runs excluded</p><div class="chart">'+bars+'</div></div>'+schedule()+'</div><div class="panel block"><div class="row"><h2>Recent applications</h2>'+btn('View all →','Applications','textlink')+'</div><div class="list">'+(data.apps.slice(0,5).map(x=>item(x)).join('')||empty('No records yet','Jobs you save or add through scheduled search will appear here.',data.current&&data.profile?'Jobs':'','Browse jobs'))+'</div></div>'
+}
+function resumes(){
+ const current=data.files.find(f=>f.id===data.current)
+ const version=f=>{
+  const active=f.id===data.current
+  const count=data.apps.filter(a=>a.pdf===f.id&&a.channel!=='sandbox').length
+  return '<article class="entry resume-row"><div><strong>'+esc(f.filename)+'</strong><span class="mini">'+nice(f.created)+' · '+count+' linked job'+(count===1?'':'s')+'</span><span class="mini">'+esc(JSON.parse(f.skills).join(' · '))+'</span></div><div class="actions">'+(active?'<span class="pill green">Current</span>':btn('Use this version','version','btn',f.id))+fileLink(f)+btn('Delete','remove','danger subtle',f.id)+'</div></article>'
+ }
+ const rest=data.files.filter(f=>f!==current)
+ return '<section class="panel block"><h2>Current resume</h2>'+(current?version(current):'<p>Upload a PDF or choose a saved version to start matching.</p>')+
+ '<form id="upload" class="drop resume-upload">'+icon('Upload',26)+'<h3>'+(current?'Update your resume':'Upload a resume')+'</h3><p>'+(current?'The new PDF becomes current. Your previous version stays available until you delete it.':'PDF · Up to 1.5 MB · 10 pages')+'</p><input aria-label="Choose a resume" type="file" name="file" required accept="application/pdf,.pdf"><button class="btn primary">'+(current?'Upload new version':'Upload PDF')+'</button></form><p class="mini">Changing your current PDF pauses search and auto-apply. Existing records keep their version. PDF · 1.5 MB max · 10 pages. <a class="textlink" href="/privacy">Privacy</a></p></section>'+
+ (rest.length?'<section class="panel block"><h2>Saved versions</h2>'+rest.map(version).join('')+'</section>':'')+
+ (current?'<div class="actions">'+btn(data.profile?'Back to overview':'Set preferences',data.profile?'Overview':'Settings','btn primary')+'</div>':'')
+}
+function deleteResume(id){
+ const file=data.files.find(f=>f.id===id)
+ if(!file)return
+ const revision=data.revision
+ const count=data.apps.filter(a=>a.pdf===id&&a.channel!=='sandbox').length
+ modal.innerHTML='<h2>Delete this resume?</h2><p class="break"><b>'+esc(file.filename)+'</b> · '+nice(file.created)+'</p><p>This permanently removes the saved PDF from your workspace. You cannot undo this.</p>'+(id===data.current?'<p>Search and auto-apply will pause. Pending attempts will be canceled. No other resume will be selected automatically.</p>':'')+(count?'<p>'+count+' linked job record(s) will keep their status and history. Files already sent to employers cannot be recalled.</p>':'')+'<p class="error" role="alert" id="delete-error"></p><div class="actions">'+btn('Cancel','close','btn')+'<button class="btn delete-confirm" id="delete-resume" type="button">Delete resume</button></div>'
+ modal.showModal()
+ $('delete-resume').onclick=async e=>{
+  if(demo){modal.close();return notify('Demo only. No resume was deleted.')}
+  e.currentTarget.disabled=true
+  try{await api('remove',{id,revision,confirm:true});modal.close();await load();notify('Resume deleted.')}
+  catch(err){if(modal.open){$('delete-error').textContent=err.message;$('delete-resume').disabled=false}else notify(err.message)}
+ }
+}
+function fileLink(f){return demo?'': '<a class="btn" href="'+scopedAPI+'pdf/'+f.id+'" download="'+esc(f.filename)+'">Download</a>'}
+function reusable(p){
+ return [['Preferred first name',p.preferredFirst],['US ZIP',p.postal],['Age 18+',yn(p.adult)],['Availability',p.availability],['Annual base',annual(p.annualBase)],['Annual total',annual(p.annualTotal)],['Sponsorship now',yn(p.sponsorNow)],['Sponsorship later',yn(p.sponsorFuture)],['Relocation',yn(p.relocate)],['New York office',yn(p.nyOffice)],['Portfolio',p.portfolio]].filter(x=>x[1])
+}
+function noticeLinks(board){
+ return noticeRules[board].links.map(([name,url])=>'<a class="textlink" target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">'+esc(name)+' ↗</a>').join(' · ')
+}
+function employerCard(board,p,input,optional){
+ const rule=noticeRules[board],saved=p.notices?.[board]
+ const extra=board!==kbra?'':'<div class="setup">'+optional('kbraReferred','Referred by a current KBRA employee?')+optional('kbraConflict','Outside activities that could conflict with KBRA?')+'<div id="referrerBox" hidden>'+input('kbraReferrer','KBRA employee name')+'</div><div id="conflictBox" hidden>'+input('kbraDisclosure','Outside activities to disclose to KBRA')+'</div></div>'
+ return '<details class="wide employer16" data-company="'+board+'"><summary>'+esc(rule.company)+(saved?' · Saved on '+esc(nice(saved.at)):' · Optional')+'</summary>'+extra+
+ '<p class="mini">'+esc(rule.prompt)+'</p><p>'+noticeLinks(board)+'</p><p class="mini" role="status"></p>'+
+ (saved?'<label class="ticks"><input type="checkbox" checked name="read_'+board+'" value="keep">Keep my previous confirmation for the same version only.</label>':'')+
+ '<div hidden class="verify16"><label class="ticks"><input type="checkbox" disabled name="read_'+board+'">'+esc(rule.scope)+' Reuse this acknowledgment for this employer only while the notices and question remain unchanged.</label></div></details>'
+}
+function bindAnswers(){
+ const form=$('prefs')
+ if(!form)return
+ if(data.managed){
+  for(const k of ['first','last','email'])form.elements[k].readOnly=true
+  form.elements.test.closest('label').hidden=true
+  form.elements.test.closest('label').nextElementSibling.hidden=true
+ }
+ for(const [k,n] of Object.entries({preferredFirst:55,availability:120,portfolio:240,postal:12,annualBase:40,annualTotal:40}))form.elements[k].maxLength=n
+ for(const [field,box] of [['kbraReferred','referrerBox'],['kbraConflict','conflictBox']]){
+  const s=form.elements[field],div=$(box),input=div.querySelector('input')
+  input.maxLength=field==='kbraReferred'?100:600
+  s.onchange=()=>{div.hidden=input.disabled=s.value!=='yes';input.required=!div.hidden}
+  s.onchange()
+ }
+ for(const card of form.querySelectorAll('[data-company]')){
+  const board=card.dataset.company,status=card.querySelector('[role=status]'),box=card.querySelector('.verify16'),c=box.querySelector('input'),keep=card.querySelector('[value=keep]')
+  if(data.managed){status.textContent='The candidate can confirm this after handoff.';continue}
+  card.ontoggle=async()=>{
+   if(!card.open||card.dataset.busy||!c.disabled)return
+   if(demo){status.textContent='Sign in to review and save notice confirmations.';return}
+   card.dataset.busy='1'
+   status.textContent='Checking the current version…'
+   try{
+    const info=await api('notice?board='+encodeURIComponent(board))
+    if(!info.version)throw Error()
+    if(keep&&data.profile?.notices?.[board]?.version===info.version){status.textContent='Unchanged. Clear the box below and save to remove your confirmation.';return}
+    if(keep){keep.disabled=true;keep.closest('label').hidden=true}
+    status.textContent=keep?'Updated notice. Review the links before confirming again.':'Read the applicable notices before confirming.'
+    c.value=info.version;c.disabled=false;box.hidden=false
+   }catch{status.textContent='Version unavailable. You can save other answers. Reopen to retry or confirm on the application.'}
+   finally{delete card.dataset.busy}
+  }
+ }
+}
+function settings(){
+ const p=data.profile||data.managed||{email:data.mailbox?.email||data.identity?.email};
+ const split=p.sponsorNow&&p.sponsorFuture?p.sponsorNow+'-'+p.sponsorFuture:''
+ const options=[['no-no','No, neither now nor later'],['no-yes','Only in the future'],['yes-yes','Yes, now and in the future'],['yes-no','Only now']]
+ options.push(['combined','Yes, timing not yet specified'])
+ if(p.sponsor&&!split)options.push(['previous','Keep prior combined answer ('+yn(p.sponsor)+') · separate answers unknown'])
+ const sponsorship='<label>US sponsorship needed?<select name="sponsorChoice" required><option value="">Choose timing…</option>'+options.map(([v,l])=>'<option value="'+v+'" '+(v===(split||'previous')?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'
+ const input=(k,l,placeholder='',type='text')=>'<label>'+l+'<input type="'+type+'" name="'+k+'" value="'+esc(p[k])+'" placeholder="'+placeholder+'" '+(['first','last','email'].includes(k)?'required':'')+'></label>';
+ const optional=(k,l)=>'<label>'+l+'<select name="'+k+'"><option value="">Leave unanswered</option>'+['yes','no'].map(v=>'<option value="'+v+'" '+(p[k]===v?'selected':'')+'>'+(v==='yes'?'Yes':'No')+'</option>').join('')+'</select></label>'
+ const select=(k,l,o)=>'<label>'+l+'<select required name="'+k+'"><option value="">Choose…</option>'+Object.entries(o).map(([key,label])=>'<option value="'+key+'" '+(String(p[k])===key?'selected':'')+'>'+label+'</option>').join('')+'</select></label>';
+ return inbox()+'<section class="panel block"><h2>Application profile</h2><p>US roles only. Use confirmed answers for this applicant. Contact fields are needed for auto-apply. Only an authorized application shares your PDF and required answers.</p><br><form class="setup" id="prefs">'+input('first','First name for applications')+input('last','Last name for applications')+input('phone','US phone for applications','+1 206 555 0123','tel')+input('home','Current location','Seattle, Washington, United States')+input('linkedin','LinkedIn (optional)','https://www.linkedin.com/in/…','url')+input('email','Application email','','email')+'<div class="wide"><b>Target roles · choose up to 4</b><div class="tags">'+roles.map(r=>'<label class="ticks"><input type="checkbox" name="roles" value="'+r+'" '+(p.roles?.includes(r)?'checked':'')+'>'+r+'</label>').join('')+'</div></div>'+input('city','Preferred city (optional)','Any US city')+select('level','Career stage',{intern:'Internship',graduate:'New graduate / early career',experienced:'Experienced'})+'<label>Degree-specific roles (optional)<select name="degree">'+Object.entries({unspecified:'Skip degree-specific titles',school:'High school',bachelor:'Bachelor’s',master:'Master’s',phd:'PhD'}).map(([v,name])=>'<option value="'+v+'" '+(p.degree===v?'selected':'')+'>'+name+'</option>').join('')+'</select></label>'+select('remote','Work arrangement',{any:'Open to remote or office',only:'Remote only',office:'Office / hybrid'})+'<label>Daily shortlist size<select name="daily">'+[1,3,5,10,15,20].map(n=>'<option value="'+n+'" '+(Number(p.daily||5)===n?'selected':'')+'>'+n+' roles</option>').join('')+'</select></label>'+select('work','Authorized to work in the US now?',{yes:'Yes',no:'No'})+sponsorship+optional('locatedUS','Currently located in the US? (optional)')+input('employer','Current or most recent employer (optional)')+input('jobTitle','Current or most recent title (optional)')+
+ '<p class="mini wide">For sponsorship, include any required employer immigration filings or registration, including CPT and STEM OPT. A combined answer alone cannot fill separate questions.</p>'+
+ '<div class="wide section16" id="savedAnswers"><h3>Reusable answers</h3><p>Optional. Fill these once for matching questions on supported Greenhouse forms. Leave a field blank if it depends on the job.</p></div>'+
+ input('preferredFirst','Preferred first name','If requested')+input('postal','Current US ZIP code','e.g. 10001')+
+ optional('adult','Are you at least 18 years old?')+input('availability','How soon could you start?','e.g. Two weeks after accepting an offer')+input('portfolio','Public portfolio URL','https://…','url')+optional('relocate','Open to relocation?')+
+ input('annualBase','Expected annual base salary · USD','e.g. 80000–90000')+input('annualTotal','Expected annual total compensation · USD','e.g. 95000–105000')+
+ '<div class="wide section16"><h3>Education and experience</h3><p>Optional. Use the school and degree you want to report. Leave uncertain answers blank.</p></div>'+
+ input('schoolName','University or college')+input('studyField','Field of study')+input('graduation','Graduation month','YYYY-MM','month')+input('gpa','GPA on a 4.0 scale')+input('github','GitHub profile URL','https://github.com/…','url')+input('experienceYears','Completed years of professional experience')+optional('travel','Willing to travel for work?')+optional('hybrid','Open to hybrid work?')+
+ optional('nyOffice','Willing to work in a New York City office?')+
+ '<label class="ticks"><input type="checkbox" name="includeDataEntry" '+((p.includeDataEntry??!data.profile)?'checked':'')+'>Include data entry, monitoring and quality analyst roles when targeting Data Analyst.</label>'+
+ '<label class="ticks wide"><input type="checkbox" name="analystSpecialties" '+(p.analystSpecialties?'checked':'')+'>Allow related analyst titles without requiring a description match. Leave off to use the stricter description option on Overview.</label>'+
+ '<label class="wide">Current and previous employers, including internships<textarea name="employers" rows="3" maxlength="1500" placeholder="One employer per line">'+esc(p.employers)+'</textarea></label>'+
+ '<label class="ticks wide"><input type="checkbox" name="fullHistory" '+(p.fullHistory?'checked':'')+'>This history is complete, including internships. Answer No to simple past employment questions for other employers.</label>'+
+ '<label class="wide">Confirmed never worked here (optional)<textarea name="neverEmployed" rows="2" maxlength="1500" placeholder="One employer per line. Useful if history is incomplete.">'+esc(p.neverEmployed)+'</textarea></label>'+
+ '<p class="mini wide">A missing resume entry alone will stay unanswered. Questions about affiliates, prior applications or contracting still need review.</p>'+
+ (data.managed?'':privacySetup(p))+
+ '<div class="wide section16"><h3>Employer questions & notices</h3><p>Only the candidate can confirm after reading. A changed notice requires a new review.</p></div>'+
+ Object.keys(noticeRules).map(board=>employerCard(board,p,input,optional)).join('')+
+ '<label class="ticks wide"><input type="checkbox" name="test" '+(p.test?'checked':'')+'>Run one private test submission after enabling search. No employer is contacted.</label><p class="mini wide">The test checks the current PDF and answers and returns a test receipt. Real job matches do not confirm visa eligibility.</p><div class="actions wide"><button class="btn primary">'+(returnApplication?'Save & return to review':'Save preferences')+'</button><span class="mini">Saving pauses search and auto-apply. Restart them in Overview.</span></div></form></section>'+schedule()+'<section class="panel block"><h2>Run history</h2><br>'+(data.log.map(l=>'<div class="entry"><span>'+nice(l.at)+' · '+esc(l.trigger)+'</span><b>'+esc(l.summary)+'</b></div>').join('')||'<p>No searches yet.</p>')+'</section><div class="row"><a href="/privacy">Privacy & data</a>'+(data.managed?btn('Delete candidate draft','discard','danger subtle'):btn('Delete workspace','delete','danger subtle'))+'</div>'
+}
+function applications(){
+ return noticeInbox()+weekly()+'<section class="panel block"><div class="row"><h2>Application records</h2><div class="actions"><select aria-label="Filter applications" id="filter" style="width:auto;margin:0"><option value="">All statuses</option>'+Object.entries(names).map(([k,v])=>'<option value="'+k+'" '+(filter===k?'selected':'')+'>'+v+'</option>').join('')+'</select>'+btn('Export CSV','csv')+'</div></div><div class="list">'+(data.apps.filter(a=>!filter||recordState(a)===filter).map(j=>item(j)).join('')||empty('No matching records','Change the filter or add jobs to review.','Jobs','View matches'))+'</div></section>'
+}
+let historyMode=false,watchRows
+let jobScope='new-list',filters={},pageSize=24
+function jobs(){
+ const boards=Object.keys(sources)
+ const sync=data.meta['boards-at']
+ const fresh=sync>Date.now()-3600000?data.meta['boards-count']:null
+ const tabs=[['new-list','For you'],['all-list','All new jobs'],['seen-list','Previously viewed']]
+ const select=(name,label,choices)=>'<select name="'+name+'" aria-label="'+label+'">'+choices.map(([value,title])=>'<option value="'+esc(value)+'" '+(value===filters[name]?'selected':'')+'>'+esc(title)+'</option>').join('')+'</select>'
+ const toggle=(name,label)=>'<label><input type="checkbox" name="'+name+'" '+(filters[name]?'checked':'')+'>'+label+'</label>'
+ const coverage=demo?'Sample results':fresh==null?boards.length+' listed sources · Scheduler '+nice(data.meta.tick):fresh+' of '+boards.length+' job boards synced in the past day · Measured '+nice(sync)
+ return '<section class="panel block discovery"><div class="row"><h2>Find openings</h2><span class="mini">'+esc(coverage)+' · <a href="/sources.txt" target="_blank" rel="noopener">Sources</a></span></div>'+
+  '<div class="actions job-tabs">'+tabs.map(([id,label])=>btn(label,id,id===jobScope?'btn primary':'btn')).join('')+'</div>'+
+  '<form id="job-search" role="search"><div class="job-query">'+
+  '<input name="query" type="search" aria-label="Job title or company" placeholder="Job title or company, e.g. Product Analyst" value="'+esc(filters.query)+'">'+
+  '<input name="location" type="search" aria-label="Location" placeholder="City or state" value="'+esc(filters.location)+'"></div>'+
+  '<div class="job-options">'+select('role','Job family',[['','All job families'],...roles.map(r=>[r,r])])+
+  select('days','Date posted',[['','Any posting date'],['1','Past 24 hours'],['3','Past 3 days'],['7','Past week'],['30','Past 30 days']])+
+  select('level','Level in title',[['','All levels'],['intern','Internship'],['entry','Early career'],['senior','Senior & lead'],['other','Level unspecified']])+
+  select('order','Sort by',[[ '',historyMode?'Recently viewed':'Company mix'],['newest','Newest first'],['fit','Best fit']])+'</div>'+
+  '<div class="actions job-toggles">'+toggle('remote','Remote')+toggle('duties','Analyst duties in description')+toggle('focus','Smaller job boards · ≤50 openings')+btn('Clear filters','clear-search','textlink')+'</div></form>'+
+  '<div id="job-summary" class="mini" aria-live="polite"></div><div class="list" id="job-results"></div><div id="job-next"></div></section>'
+}
+function showResults(){
+ const pool=historyMode?data.previous||[]:jobScope==='all-list'?data.recs:data.recs.filter(j=>!j.explore)
+ const rows=searchJobs(pool,{...filters,order:filters.order||(historyMode?'viewed':'')})
+ const displayed=rows.slice(0,pageSize)
+ const companies=new Set(rows.map(j=>j.company))
+ $('job-summary').textContent=rows.length+' openings at '+companies.size+' companies · '+displayed.length+' shown · '+rows.filter(j=>j.evidence).length+' with analyst duties in the description'
+ let blank=empty('No matches with these filters','Try another title or location.','clear-search','Clear filters')
+ if(jobScope==='new-list'&&(!data.profile||!data.current))blank=empty('Finish setting up','Upload a PDF and save your preferences to see jobs.',data.current?'Settings':'Resumes',data.current?'Edit preferences':'Upload resume')
+ else if(jobScope==='new-list')blank=empty('No new matches here','Browse other roles and locations with your current filters.','all-list','Search all openings')
+ else if(!pool.length)blank=historyMode?empty('Nothing viewed yet','Openings you view will appear here.'):empty('No unseen jobs','Check roles you’ve viewed or saved.','seen-list','Previously viewed')
+ $('job-results').innerHTML=displayed.map(j=>item(j,true)).join('')||blank
+ $('job-next').innerHTML=rows.length>pageSize?btn('Show '+Math.min(24,rows.length-pageSize)+' more','more-jobs','btn'):''
+ observeJobs()
+}
+function bindSearch(){
+ const form=$('job-search')
+ if(!form)return
+ form.onsubmit=e=>e.preventDefault()
+ form.oninput=()=>{
+  filters=Object.fromEntries(new FormData(form))
+  pageSize=24
+  showResults()
+ }
+ showResults()
+}
+function observeJobs(){
+ watchRows?.disconnect()
+ if(demo||page!=='Jobs'||historyMode)return
+ const pending=new Set()
+ let timer
+ const flush=()=>{
+  const jobs=[...pending];pending.clear()
+  for(let i=0;i<jobs.length;i+=24)api('views',{jobs:jobs.slice(i,i+24)}).catch(()=>notify('View history did not sync. Refresh and try again.'))
+ }
+ watchRows=new IntersectionObserver(entries=>{
+  for(const e of entries)if(e.isIntersecting&&e.intersectionRatio>=0.4&&document.visibilityState==='visible'){
+   pending.add(e.target.dataset.posting)
+   watchRows.unobserve(e.target)
+   clearTimeout(timer);timer=setTimeout(flush,150)
+  }
+ },{threshold:[0.4]})
+ document.querySelectorAll('[data-posting]').forEach(el=>watchRows.observe(el))
+}
+const screens={Overview:overview,Jobs:jobs,Applications:applications,Resumes:resumes,Settings:settings};
+function candidateBanner(){
+ const c=data.managed
+ if(!c){
+  const h=data.incoming
+  if(!h)return ''
+  return '<section class="panel block managed"><h2>Accept your draft</h2><p>'+esc(h.first+' '+h.last)+' · '+esc(h.email)+' · Expires '+nice(h.expires)+'</p><p>Only accept if you recognize this draft. Your empty desk will receive the saved profile, resume and history. Operator access ends. Review everything before connecting Gmail and enabling applications.</p>'+btn('Accept and take ownership','take-draft','btn primary')+'</section>'
+ }
+ return '<section class="panel block managed"><div class="row"><div><span class="pill">Managed draft</span><h2>'+esc(c.first+' '+c.last)+'</h2><p>'+esc(c.email)+' · Permission recorded '+nice(c.authorized)+'</p></div><a class="btn" href="/desk">My desk</a></div><p>Prepare answers, search and track jobs. Live submission and Gmail stay off until the candidate takes over and opts in.</p><div class="actions">'+(c.expires>Date.now()?'':btn('Sign in as candidate','candidate-login','btn'))+btn(c.expires>Date.now()?'Replace handoff code':'Create handoff code','issue','textlink')+(c.expires>Date.now()?btn('Revoke code · expires '+nice(c.expires),'revoke-code','textlink'):'')+'</div></section>'
+}
+async function showPeople(){
+ const rows=await api('candidates')
+ modal.innerHTML='<div class="row"><h2>Candidates</h2>'+btn('Close ×','close','textlink')+'</div><p>Each draft has its own resumes, answers, search and history. No inbox access or employer submissions.</p>'+
+ rows.map(c=>'<a class="entry" href="/desk?candidate='+c.uid+'"><strong>'+esc(c.first+' '+c.last)+'</strong><span>'+esc(c.email)+' →</span></a>').join('')+
+ '<form id="newCandidate" class="setup"><h3 class="wide">Prepare a draft</h3><label>First name<input required name="first" maxlength="55"></label><label>Last name<input required name="last" maxlength="55"></label><label class="wide">Candidate’s Google email<input type="email" required name="email" maxlength="180"></label><label class="ticks wide"><input type="checkbox" required name="authorized">I have permission to store this person’s data and manage their job search.</label><button class="btn primary wide">Create private draft</button><p class="wide" role="alert"></p></form>'+
+ (data.identity?'<details><summary>Accept a draft as a candidate</summary><form id="acceptDraft" class="setup"><p class="wide">Only use a code from a trusted operator for '+esc(data.identity.email)+'. This requires an empty personal desk. The operator loses access. Check your imported profile, PDF and history before connecting Gmail or enabling applications.</p><label class="wide">One-time code<input required name="code" autocomplete="off"></label><button class="btn primary wide">Accept and take ownership</button><p class="wide" role="alert"></p></form></details>':'')
+ modal.showModal()
+ for(const id of ['newCandidate','acceptDraft'])if($(id))$(id).onsubmit=async e=>{
+  e.preventDefault();const form=e.target,fd=new FormData(form);e.submitter.disabled=true
+  try{
+   if(id==='newCandidate'){
+    const res=await api('candidates',{...Object.fromEntries(fd),authorized:fd.has('authorized')})
+    location.assign('/desk?candidate='+res.uid)
+   }else{
+    await api('claim',{code:fd.get('code'),accept:true})
+    location.replace('/desk')
+   }
+  }catch(err){form.querySelector('[role=alert]').textContent=err.message;e.submitter.disabled=false}
+ }
+}
+function historyImport(){
+ return '<details class="panel block"><summary>Import prior job records</summary><p>Choose a JSON array with job, title, location, status and at (UTC milliseconds). Use board:ID and reported, review or closed. Up to 20 rows for the selected PDF. Pause search first. Importing excludes these roles from new matches and never counts as a verified submission.</p><form id="priorJobs" class="setup"><label class="wide">History file<input type="file" required accept=".json" name="file"></label><button class="btn">Import history</button></form></details>'
+}
+function bindCandidate(){
+ const form=$('priorJobs')
+ if(form)form.onsubmit=async e=>{
+  e.preventDefault();e.submitter.disabled=true
+  try{
+   const file=new FormData(form).get('file')
+   if(file.size>11500)throw Error('Use a JSON file under 11 KB.')
+   const rows=JSON.parse(await file.text())
+   if(!Array.isArray(rows)||!confirm('Import '+rows.length+' records for '+data.profile?.email+' using the current PDF?'))return
+   const result=await api('history',{rows,revision:data.revision})
+   page='Applications';await load();notify(result.added+' new records imported. No applications sent.')
+  }catch(err){notify(err.message)}finally{e.submitter.disabled=false}
+ }
+}
+function render(){
+ app.innerHTML='<div class="shell"><aside class="rail">'+logo+'<nav>'+Object.keys(screens).map(s=>btn(icon(s)+s,s,s===page?'on':'')).join('')+'</nav><div class="bottom"><a href="/AutoApplyDesk-Source.zip" download>Open source</a><a href="/privacy">Data & privacy</a>'+btn(icon('Exit')+(demo?'Exit demo':'Sign out'),'exit','')+'</div></aside><main class="desk"><div class="row top"><div><h1>'+page+'</h1><p>'+(page==='Overview'?'Welcome'+(data.profile?', '+esc(data.profile.name.split(' ')[0]):'')+'. Here’s your job search at a glance.':'AutoApplyDesk · Free · Open source')+'</p></div><div class="actions">'+(!demo&&!draft?btn('Candidates','people'):'')+(page==='Overview'?btn('Browse jobs →','Jobs','btn primary'):'')+'<span class="user">'+esc(data.profile?.name.slice(0,1).toUpperCase()||'A')+'</span></div></div><div class="stack">'+(demo?'<div class="notice row"><b>Interactive demo · Sample jobs and results only</b><a href="/desk" class="textlink" data-do="exit">Sign in →</a></div>':'')+candidateBanner()+screens[page]()+(page==='Settings'&&!demo?historyImport()+services():'')+(page==='Overview'?inbox():'')+'</div></main></div>';
+ bindCandidate();bindAnswers();bindNoticeInbox();bindControls();watchRows?.disconnect();bindSearch();
+ if($('filter'))$('filter').onchange=e=>{filter=e.target.value;render()};
+ for(const id of ['prefs','upload'])if($(id))$(id).onsubmit=saveForm;
+}
+let loadSequence=0;async function load(expected){const n=++loadSequence,next=demo?sample():await api(page==='Jobs'?'desk?browse=1':'desk');if(n!==loadSequence||expected&&page!==expected)return;if(data?.context&&data.context!==next.context){location.reload();return}data=next;render()}
+function pathToForm(j){
+ const k=(j.job||j.id).split(':')[0]
+ if(!Object.hasOwn(sources,k)||!j.url)return j.url
+ const kind=provider(k)
+ return j.url+(kind==='ashby'?'/application':kind==='lever'?'/apply':'')
+}
+function assisted(j){
+ const k=(j.job||j.id).split(':')[0],p=data.profile
+ if(!p||!Object.hasOwn(sources,k)||j.channel==='sandbox')return ''
+ const v=provider(k),label={workday:'Workday',smartrecruiters:'SmartRecruiters',ashby:'Ashby',lever:'Lever',greenhouse:'Greenhouse'}[v]
+ if(!label)return ''
+ const route=listingNote(j,supported)
+ const copy=[['Full name',p.name],['Email',p.email],['Phone',p.phone],['Location',p.home],['LinkedIn',p.linkedin],...reusable(p)].filter(x=>x[1])
+ const helper=v==='workday'&&!demo?'<p><a class="textlink" href="/Workday-Helper.zip" download>Download Workday helper</a> · '+btn('Export job contact file','workday','textlink',j.job||j.id)+'</p><p class="mini">This private file contains contact details. The browser helper fills matching blank fields only on this job. Delete after use. Review and submit on the employer site.</p>':''
+ return '<div class="handoff15">'+helper+'<b>'+label+' · '+esc(route)+'</b><p class="mini">'+(v==='workday'?'Choose Apply and sign in if requested. ':!j.dated?'Posting time unavailable. ':'')+'Review the employer’s questions. Use the saved resume below. Mark a submission only after seeing confirmation.</p><details><summary>Copy saved answers</summary>'+copy.map(([l,x])=>'<label>'+esc(l)+'<input readonly value="'+esc(x)+'"></label>').join('')+'</details></div>'
+}
+function details(j,isJob){
+ const f=data.files.find(f=>f.id===(isJob?data.current:j.pdf));
+ modal.innerHTML='<div class="row"><b>'+esc(j.company)+'</b>'+btn('Close ×','close','textlink')+'</div><br><h2>'+esc(j.title)+'</h2><p>'+esc(j.location)+'</p>'+(j.channel==='sandbox'?'':'<p class="mini">'+esc(dateLabel(j))+(j.edited?' · Last edited '+nice(j.edited):'')+(j.first_seen?' · First found '+nice(j.first_seen):'')+'</p>')+'<p>'+(isJob?esc(j.reason):tag(j)+' · '+nice(j.created))+'</p><p>'+esc(j.status==='review'?rowReason(j):j.detail||'Review the original requirements before applying.')+'</p>'+(isJob||j.status==='review'?assisted(j)+(f?btn('Resume & cover letter','tailor','btn',j.job||j.id):''):'')+(j.receipt?'<p><b>'+esc(j.receipt)+'</b></p>':'')+'<div class="sep"></div><div class="row"><span class="break">'+esc(f?.filename||(isJob?'No resume selected':'Resume deleted'))+'</span>'+(f?fileLink(f):'')+'</div><div class="actions">'+(j.url?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(pathToForm(j))+'">Employer form ↗</a>':'')+(isJob?(data.current&&data.profile?btn('Save for review','save','btn',j.id):'<span class=mini>Add a resume and preferences to save jobs.</span>')+btn('Skip job','skip','textlink subtle',j.id):j.status==='review'?(demo?'':data.profile?.filters?.excluded?.includes(j.company)?'<span class="pill gray">Excluded</span>':j.pdf!==data.current?(data.current?btn('Use current resume','swap','btn',j.id):'<span class="mini">Add a resume in Resumes first.</span>'):supported.includes(j.company)?btn('Review form','prepare','btn primary',j.id):'<span class="mini">Complete the application on the employer site.</span>')+btn('I submitted this','reported','btn',j.id):['reported','submitted','confirmed'].includes(j.status)?btn('Mark interview','interview','btn',j.id):'')+(!isJob&&j.channel!=='sandbox'&&!['queued','sending','filling','closed'].includes(j.status)?btn('Archive','closed','textlink',j.id):'')+'</div>';modal.showModal()
+}
+async function tailorResume(id){
+ const row=data.apps.find(x=>x.job===id||demo&&x.id===id)||data.recs.concat(data.previous||[]).find(x=>x.id===id)
+ if(!row||!modal.open)return
+ const pdf=row.pdf||data.current
+ modal.innerHTML='<div class="row"><h2>Resume &amp; cover letter</h2>'+btn('Close ×','close','textlink')+'</div><p>'+esc(row.company+' · '+row.title)+'</p><p>Review extracted text, dates and bullet boundaries. Combine wrapped lines before sorting. Only neighboring bullets move. The original PDF and automatic submissions stay unchanged.</p><div class="setup"><label class="wide">Job description<textarea id="jd20" rows="5"></textarea></label><label class="wide">Resume text<textarea rows="7" id="source20"></textarea></label><p class="wide mini" id="error20">Loading the original posting and PDF…</p><button class="btn" id="sort20">Prioritize relevant bullets</button><p class="wide" id="evidence20"></p><label class="wide">Editable draft<textarea rows="10" id="draft20"></textarea></label><button class="btn primary wide" id="print20">Save resume PDF</button><h3 class="wide">Cover letter</h3><p class="wide mini">Runs locally. The letter uses matching resume bullets verbatim. Review the text before sharing. Drafts do not change automatic submissions.</p><button class="btn wide" id="generate21">Draft from current text</button><label class="wide">Editable cover letter<textarea id="letter21" rows="10"></textarea></label><button class="btn" id="print21">Save letter PDF</button><button class="btn" id="save21">Download letter text</button></div>'
+ const original=$('source20')
+ const [doc,lines]=await Promise.allSettled(demo?[{text:'Analyze product experiments in SQL and Python. Build dashboards and report on customer retention.',flags:['Example only · No personal data is used.']},['Alex Chen','Experience','Example Labs · Data Analyst','• Prepared monthly reporting documentation for managers.','• Built SQL dashboards to compare customer retention across cohorts.','• Analyzed product experiments in Python with the growth team.']]:[api('analyze',{job:id}),readResume(scopedAPI+'pdf/'+pdf)])
+ if(!original.isConnected)return
+ $('error20').textContent=[doc.reason?.message,lines.reason?.message,...(doc.value?.flags||[])].filter(Boolean).join(' ')
+ if(doc.value&&!$('jd20').value)$('jd20').value=doc.value.text
+ if(lines.value&&!original.value)original.value=lines.value.join('\n')
+ const generate=()=>{
+  const letter=coverLetter(row,$('draft20').value.split('\n'),$('jd20').value,data.profile)
+  if(!letter){$('evidence20').textContent='Add a job description and relevant resume bullets to generate a letter.';return}
+  $('letter21').value=letter
+ }
+ $('generate21').onclick=generate
+ $('sort20').onclick=()=>{showDraft(modal,original.value.split('\n'),$('jd20').value);if(!$('letter21').value)generate()}
+ $('print21').onclick=()=>{const text=$('letter21').value;if(text.trim()){modal.close();printDraft(text,true)}}
+ $('save21').onclick=()=>{const text=$('letter21').value;if(!text.trim())return;const a=document.createElement('a');a.download='Cover-letter.txt';a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+ if(original.value)$('sort20').click()
+ $('print20').onclick=()=>{const text=$('draft20').value;if(text.trim()){modal.close();printDraft(text)}}
+}
+function download(){
+ const rows=[['Company','Role','Location','Status','Source','Resume','Job URL','Posted (UTC)','Added (UTC)','Updated (UTC)','Receipt','Site confirmed','Email confirmed (UTC)','Held after check','Dispatch stage','Mode','Email outcome','Outcome (UTC)','Reason'],...data.apps.filter(a=>!filter||recordState(a)===filter).map(a=>[a.company,a.title,a.location,names[recordState(a)],a.channel,data.files.find(f=>f.id===a.pdf)?.filename||'Resume deleted',a.url,a.published?new Date(a.published).toISOString():'',new Date(a.created).toISOString(),new Date(a.updated).toISOString(),a.receipt,a.stage==='submitted'||a.status==='submitted'?'Yes':'',a.receiptAt?new Date(a.receiptAt).toISOString():'',onHold(a)?'Yes':'',a.stage,a.mode,a.outcome,a.outcomeAt?new Date(a.outcomeAt).toISOString():'',rowReason(a)])];
+ const href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(x=>{let v=String(x||'');return '"'+(/^\s*[=+@-]/.test(v)?"'":'')+v.replaceAll('"','""')+'"'}).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ const a=document.createElement('a');a.href=href;a.download=demo?'Sample-applications.csv':'AutoApplyDesk-applications.csv';a.click();setTimeout(()=>URL.revokeObjectURL(href),5000)
+}
+async function saveForm(e){
+ e.preventDefault();if(demo)return notify('Sign in to save personal information.');
+ const form=e.target,b=e.submitter,fd=new FormData(form);b.disabled=true;
+ try{
+  if(form.id==='prefs'){
+   const [sponsorNow,sponsorFuture]=fd.get('sponsorChoice').split('-')
+   const saved=await api('profile',{...Object.fromEntries(fd),privacyOptions:Object.fromEntries(Object.keys(privacyOptions).map(k=>[k,fd.has('privacy_'+k)])),sponsorNow,sponsorFuture,fullHistory:fd.has('fullHistory'),sponsor:sponsorNow==='previous'?data.profile?.sponsor:sponsorNow==='combined'?'yes':undefined,analystSpecialties:fd.has('analystSpecialties'),includeDataEntry:fd.has('includeDataEntry'),name:[fd.get('first'),fd.get('last')].join(' ').trim(),test:fd.has('test'),roles:fd.getAll('roles')});page='Overview';notify(saved.skipped?'Profile saved. A notice could not be confirmed. Check Settings.':'Answers saved. Search and auto-apply paused.')
+  }else{
+   const f=fd.get('file');if(f.size>1500000)throw Error('Please choose a PDF smaller than 1.5 MB.');
+   b.textContent='Reading PDF…';
+   const lib=await import('/pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc='/pdf.worker.min.mjs';
+   const pdf=await lib.getDocument({data:await f.arrayBuffer(),isEvalSupported:false,stopAtErrors:true}).promise;
+   if(pdf.numPages>10)throw Error('Use a PDF with 10 pages or fewer.');
+   let text='';for(let i=1;i<=pdf.numPages;i++){const p=await pdf.getPage(i);text+=' '+(await p.getTextContent()).items.map(x=>x.str).join(' ')}
+   await pdf.destroy();const tags=skills.filter(s=>new RegExp('\\b'+s+'\\b','i').test(text));
+   await api('pdf',f,{'Content-Type':'application/pdf','X-Name':encodeURIComponent(f.name),'X-Skills':tags.join('|')});page=data.profile?'Resumes':'Settings';notify('Resume saved. Search and auto-apply are paused.')
+  }
+  await load()
+  if(form.id==='prefs'&&returnApplication){
+   const row=data.apps.find(j=>j.id===returnApplication)
+   returnApplication=null
+   if(row?.status==='review')await reviewForm(row)
+  }
+ }catch(err){notify(err.message);b.disabled=false;if(form.id==='upload')b.textContent=data.current?'Upload new version':'Upload PDF'}
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-do]');if(!b)return;e.preventDefault();
+ const {do:act,id}=b.dataset;
+ if(act==='answers'){
+  returnApplication=modal.dataset.returnId;modal.close();page='Settings';render()
+  const card=[...document.querySelectorAll('[data-company]')].find(c=>c.dataset.company===id)
+  if(card)card.open=true
+  $('savedAnswers').scrollIntoView({block:'start'});return
+ }
+ if(act in screens||['new-list','seen-list','all-list'].includes(act))returnApplication=null
+ if(act==='close'){modal.close();return}
+ if(act==='exit'){if(!demo)await api('logout',{});location.replace('/desk');return}
+ if(act==='refresh-holds'&&!demo&&!data.managed){
+  const button=e.target.closest('button')
+  if(button.disabled)return
+  const current=data
+  const rows=current.apps.filter(j=>onHold(j)&&j.pdf===current.current).sort((a,b)=>b.updated-a.updated).slice(0,4)
+  button.disabled=true
+  try{
+   let checked=0
+   for(const row of rows){
+    if(data!==current)return
+    try{await api('prepare',{id:row.id,revision:current.revision,refreshReason:true});checked++}catch{}
+   }
+   if(data===current){await load();notify('Rechecked '+checked+' of '+rows.length+' recent holds. No applications sent.')}
+  }finally{button.disabled=false}
+  return
+ }
+ if(act==='enable-duties'&&!demo&&data.permit){
+  b.disabled=true
+  try{
+   await api('analyst-duties',{accept:true,scope:'analyst-duties',revision:data.revision,since:data.permit.since,expires:data.permit.expires})
+   await load();notify('Description matching is on. Your end date and daily cap are unchanged.')
+  }catch(err){notify(err.message);b.disabled=false}
+  return
+ }
+ if(act==='held-list'){page='Applications';filter='review';render();$('filter')?.scrollIntoView({block:'center'});return}
+ if(act==='clear-search'){filters={};pageSize=24;render();return}
+ if(act==='more-jobs'){pageSize+=24;showResults();return}
+ if(['Jobs','all-list','seen-list','new-list'].includes(act)){
+  jobScope=act==='Jobs'?(data.profile&&data.current?'new-list':'all-list'):act
+  pageSize=24
+  if(act==='Jobs')filters={}
+  historyMode=act==='seen-list';page='Jobs'
+  if(act==='Jobs')window.scrollTo(0,0)
+  if(demo||(act!=='Jobs'&&act!=='seen-list'&&data.browsing))render();else await load(page).catch(e=>notify(e.message))
+  return
+ }
+ if(act in screens){page=act;filter='';if(!demo&&page==='Overview'){window.scrollTo(0,0);load(page).catch(e=>notify(e.message));return}render();window.scrollTo(0,0);if(!demo&&!['Settings','Resumes','Overview'].includes(page))load(page).catch(e=>notify(e.message));return}
+ if(act==='job'||act==='detail')return details((act==='job'?(historyMode?data.previous:data.recs):data.apps).find(x=>x.id===id),act==='job');
+ if(act==='csv')return download();
+ if(act==='weekly'){
+  const r=report(data.apps,data.permit),a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([weeklyCSV(r)],{type:'text/csv;charset=utf-8'}))
+  a.download='AutoApplyDesk-week-'+r.days[6].date+'.csv'
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6000);return
+ }
+ if(demo&&act==='tailor')return tailorResume(id)
+ if(demo&&act!=='remove'){modal.close();return notify('Demo only. Sign in to make changes.')}
+ if(act==='delete'&&prompt('Permanently delete this workspace and all files? Type DELETE to confirm.')!=='DELETE')return;
+ if(act==='remove')return deleteResume(id);
+ b.disabled=true;
+ try{
+  if(act==='ops')return await showOps()
+  if(act==='outcomes'){await api('outcomes',{enabled:!data.track});await load();notify(data.track?'Outcome tracking enabled.':'Outcome tracking disabled.');return}
+  if(act==='workday'){
+   const j=data.apps.find(x=>x.job===id)||data.recs.concat(data.previous||[]).find(x=>x.id===id)
+   if(!j||provider(id.split(':')[0])!=='workday')return
+   const {first,last,phone,email,postal,home}=data.profile
+   const packet={version:1,company:j.company,title:j.title,url:j.url,contact:{first,last,phone,email,postal,city:home?.includes(',')?home.split(',')[0].trim():''}}
+   if(confirm('Include saved education, profile links and latest job title in this Workday file? Cancel exports contact details only.')){
+    for(const k of ['schoolName','studyField','linkedin','github','jobTitle','employer'])if(data.profile[k])packet.contact[k]=data.profile[k]
+   }
+   const a=document.createElement('a')
+   a.href=URL.createObjectURL(new Blob([JSON.stringify(packet)],{type:'application/json'}));a.download='Workday-'+id.split(':')[1]+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);return
+  }
+  if(act==='tailor')return await tailorResume(id)
+  if(act==='access')return await permissions()
+  if(act==='revoke'){await api('access',{action:'revoke',id});return await permissions()}
+  if(['inspect','operator-search','operator-pause'].includes(act)){
+   if(act==='operator-pause'&&!confirm('Pause this candidate’s automatic submissions? Only the candidate can restart.'))return
+   const {rows}=await api('access',{action:act.replace('operator-',''),id})
+   const pane=$('shared20')
+   pane.innerHTML='<div class="actions">'+btn('Refresh enabled search','operator-search','btn',id)+btn('Pause applications','operator-pause','btn',id)+'</div>'+rows.map(x=>'<div class="entry"><span>'+esc(x.company+' · '+x.title)+'</span>'+tag(x)+'</div>').join('')
+   pane.scrollIntoView();return
+  }
+  if(act==='candidate-login'){
+   if(!confirm('Continue on this device with '+data.managed.email+'? This switches the current login upon verification. The candidate must accept separately. No application will be sent.'))return
+   location.assign((await api('candidate-login',{})).url);return
+  }
+  if(act==='take-draft'){
+   await api('claim',{sameDevice:true,accept:true})
+   location.replace('/desk');return
+  }
+  if(act==='people'){await showPeople();return}
+  if(act==='discard'){
+   if(prompt('Permanently delete the draft, resumes and history for '+data.managed.email+'? Type DELETE.')!=='DELETE')return
+   await api('discard',{confirm:'DELETE',revision:data.revision});location.replace('/desk');return
+  }
+  if(act==='issue'||act==='revoke-code'){
+   const {code}=await api('transfer',{issue:act==='issue'})
+   await load()
+   if(code){
+    modal.innerHTML='<h2>Private handoff code</h2><p>Share privately only with '+esc(data.managed.email)+'. This code expires in 24 hours and replaces any previous one. No email was sent.</p><label>One-time code<input id="claimcode" readonly value="'+esc(code)+'"></label><p>Sign in to an empty Google beta desk, open Candidates and accept this draft. You will lose access after acceptance.</p>'+btn('Done','close')
+    modal.showModal();$('claimcode').select()
+   }else notify('Code revoked.')
+   return
+  }
+  if(act==='skip'){await api('views',{jobs:[id],skip:true});modal.close();await load();notify('Skipped. This opening will not be recommended again.');return}
+  if(act==='swap'){await api('swap',{id,revision:data.revision});modal.close();await load();notify('Resume updated for this job. No application sent.');return}
+  if(act==='prepare'){await reviewForm(data.apps.find(x=>x.id===id));return}
+  if(act==='pause'){await api('pause',{});await load();notify('Auto-apply paused. Pending attempts canceled.');return}
+  if(act==='connect'){location.assign((await api('mail/start',{})).url);return}
+  else if(act==='sync'){await api('mail/check',{});await load();notify('Checked Gmail connection and eligible applications.');return}
+  else if(act==='unlink'){if(!confirm('Disconnect Gmail and pause automatic submissions?')){b.disabled=false;return}const res=await api('mail/disconnect',{});await load();notify(res.revoked?'Gmail disconnected':'Disconnected locally. Review access in your Google account.');return}
+  else if(act==='toggle')await api('enable',{on:!data.enabled,revision:data.revision});
+  else if(act==='save'){await api('save',{job:id});page='Applications'}
+  else if(act==='delete'){await api('delete',{confirm:'DELETE'});location.replace('/desk');return}
+  else if(['reported','interview','closed'].includes(act))await api('status',{id,status:act});
+  else await api(act,{id});
+  modal.close();await load();notify('Workspace updated.')
+ }catch(err){modal.close();notify(err.message)}finally{b.disabled=false}
+});
+load().then(()=>{
+ let route=answerLink
+ if(!demo)try{route=route||sessionStorage.getItem('answerLink');sessionStorage.removeItem('answerLink')}catch{}
+ if(data&&!demo&&!data.managed&&['#answers','#answers-kbra','#privacy-options'].includes(route)){
+  page='Settings';render()
+  if(route==='#answers-kbra')document.querySelector('[data-company="'+kbra+'"]').open=true
+  if(data.profile||route==='#privacy-options')$(route==='#privacy-options'?'privacyChoices':'savedAnswers').scrollIntoView({block:'start'})
+  history.replaceState(null,'',selfURL)
+ }
+ if(!demo&&messages[authStatus])notify(messages[authStatus])}).catch(e=>{if(!document.getElementById('login')){app.innerHTML='<main class="center"><section class="panel login">'+logo+'<h2>Workspace unavailable</h2><p>'+esc(e.message||'Please try again in a moment.')+'</p><div class="actions"><a class="btn primary" href="/desk">Retry</a><a class="textlink" href="/desk?preview=1#demo">View sample desk</a></div></section></main>'}});
+function controls(){
+ if(!data.supported?.length)return ''
+ const p=data.profile,m=data.mailbox,permit=data.permit
+ const pending=data.apps.filter(j=>['queued','filling'].includes(j.status)).length
+ const paused=btn('Pause auto-apply','pause','btn')
+ const state=permit?'On · until '+nice(permit.expires):'Off'
+ const top='<section class="panel block auto"><div class="row"><div class="actions"><h2>Auto-apply</h2><span class="pill '+(permit?'green':'gray')+'">'+state+'</span></div>'+(permit?paused:'')+'</div>'
+ const pdf=data.files.find(f=>f.id===data.current)
+ const waiting=pending?'<p>'+pending+' queued or in progress. Pausing cancels pending attempts. It cannot recall information already sent.</p>'+(permit?'':btn('Cancel pending attempts','pause','textlink')):''
+ if(!p||!pdf)return top+'<p>Search all connected companies. Set a daily limit and exclude or prioritize employers whenever you like.</p>'+btn(pdf?'Set preferences':'Upload resume',pdf?'Settings':'Resumes','btn')+'</section>'
+ const r=p.filters||{excluded:[],priority:[],limit:1}
+ const overview='<div class="auto-file"><b>'+esc(pdf.filename)+'</b><span>'+esc(p.email)+'</span><span>'+esc(p.roles.join(' · '))+'</span></div>'
+ const approved=new Set(permit?JSON.parse(permit.companies):[])
+ const additional=permit?permitted(r).filter(name=>!approved.has(name)).length:0
+ const scopeNote=additional?'<p class="mini">'+additional.toLocaleString('en-US')+' other companies support form checks. They are outside your approved list. To add them, pause, review the updated list and enable auto-apply again.</p>':''
+ const offerDuties=p.roles.includes('Data Analyst')&&!p.analystSpecialties
+ const explanation='Include related analyst titles such as Product, Operations or BI only when the job description identifies an analytics tool and analytical work. The current description is checked again before submission.'
+ const matchControl=!offerDuties?'':r.analystDuties?'<p><b>Analyst description matching on</b></p><p class="mini">'+explanation+'</p>':!data.managed&&!demo?'<details class="policy-info"><summary>Add related analyst roles</summary><p>'+explanation+'</p><p>Allow real applications under the current company list, daily cap and end date. Pause auto-apply to change these settings.</p>'+btn('Enable analyst applications by duties','enable-duties','btn')+'</details>':''
+ if(permit)return top+overview+scopeNote+matchControl+'<p><b>'+permit.limit_n+' per day</b> · '+approved.size+' approved companies</p><details class="policy-info"><summary>Approved company list</summary><p class="firms15">'+esc(JSON.parse(permit.companies).join(', '))+'</p></details><p class="mini">Priority · '+esc(r.priority.join(', ')||'None')+'　 Excluded · '+esc(r.excluded.join(', ')||'None')+'</p>'+waiting+'<p class="mini">Pause to change your limit or company preferences. Scheduled search stays on.</p></section>'
+ const reason=data.managed?'Save the limit for handoff. Only the candidate can enable applications after Google verification and Gmail connection.':!p.first||!p.last||!p.phone?'Add your name and US phone in Settings.':p.work!=='yes'?'Check your US work authorization.':m?.state!=='linked'?'Connect Gmail to enable auto-apply.':m.email!==p.email?'Match your application email to your connected Gmail.':''
+ const editor=(k,label,hint)=>'<div><label for="company-'+k+'">'+label+'</label><input id="company-'+k+'" placeholder="'+hint+'" value="'+esc(r[k].join(', '))+'" autocomplete="off" maxlength="1200"><select aria-label="Add to '+label+'" data-add="'+k+'"><option value="">+ Choose a company · type above to filter</option>'+companyNames.slice(0,60).map(n=>'<option>'+esc(n)+'</option>').join('')+'</select></div>'
+ return top+overview+
+ '<div class="auto-options"><div><b id="reach"></b><p class="mini">First 24 hours prioritized · Under 7 days only · Resets at midnight UTC</p></div><label>Daily application limit<select id="daily-auto">'+Array.from({length:maxAuto},(_,i)=>'<option value="'+(i+1)+'" '+(r.limit===i+1?'selected':'')+'>'+(i+1)+' per day</option>').join('')+'</select></label></div>'+
+ (offerDuties?'<label class="ticks"><input type="checkbox" id="duty-match" '+(r.analystDuties?'checked':'')+'>'+explanation+'</label>':'')+
+ '<details class="company-policy"><summary>Company preferences <span class="mini" id="company-count"></span></summary><div class="setup">'+editor('excluded','Exclude from search and applications','e.g. Microsoft, Coinbase')+editor('priority','Prioritize matching roles','e.g. Figma, Reddit')+'</div><p class="mini">Use commas between names. Exclusions always win. Names outside our boards are saved for later.</p><p id="company-feedback"></p></details>'+
+ '<details class="policy-info"><summary>View eligible companies and application details</summary><p class="firms15" id="eligible"></p><p>'+esc([p.first,p.last].filter(Boolean).join(' ')+' · '+(p.phone||'Phone missing'))+'</p><p>'+esc([p.home,p.linkedin,p.employer,p.jobTitle,'Work authorization · '+p.work,'Sponsorship · '+p.sponsor,p.locatedUS&&'Located in US · '+p.locatedUS,...[p.analystSpecialties?'Analyst specialties enabled':'',p.schoolName,p.studyField,p.graduation,p.gpa,p.github,p.experienceYears].filter(Boolean),...reusable(p).map(([l,v])=>l+' · '+v),...Object.keys(privacyOptions).filter(k=>p.privacyOptions?.[k]).map(k=>privacyOptions[k]),p.includeDataEntry&&'Additional analyst roles included',p.kbraReferred&&'KBRA referral · '+(p.kbraReferrer||yn(p.kbraReferred)),p.kbraConflict&&'KBRA disclosure · '+(p.kbraDisclosure||yn(p.kbraConflict)),...Object.keys(p.notices||{}).map(k=>noticeRules[k]?.company+' notice saved')].filter(Boolean).join(' / '))+'</p></details>'+
+ '<p id="policy-error" class="error" role="alert"></p>'+waiting+
+ '<button type="button" class="btn" id="save-filters">Save limit and company preferences</button>'+
+ (reason?'<p>'+esc(reason)+'</p>'+(data.managed?'':btn('Preferences & Gmail','Settings')):pending?'':'<div class="auto-consent"><label>Authorization period<select id="permit-days"><option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option></select></label><p>By enabling, I authorize real applications to eligible companies for the selected period, including while offline. I confirm my PDF, contact details, location and saved answers are accurate and may be shared. Greenhouse, Ashby and Lever forms require a current posting, a supported layout and complete answers. Workday and SmartRecruiters open on the employer site. Missing answers stay in review. Uncertain sends reserve a slot and are never retried.</p><button type="button" class="btn primary" id="start-auto">Enable auto-apply</button></div>')+'</section>'
+}
+function bindControls(){
+ if(!$('daily-auto'))return
+ const view=data
+ const read=k=>$('company-'+k).value.split(/[,，;\n]/).map(x=>x.trim()).filter(Boolean)
+ const update=()=>{
+  const err=$('policy-error'),start=$('start-auto')
+  err.textContent=''
+  if(start)start.disabled=true
+  try{
+   const filters=policy({analystDuties:!!$('duty-match')?.checked,limit:Number($('daily-auto').value),excluded:read('excluded'),priority:read('priority')})
+   const companies=permitted(filters,view.supported)
+   const {excluded,priority}=filters
+   const known=companyNames.filter(c=>!excluded.includes(c))
+   const unknown=[...excluded,...priority].filter(n=>!companyNames.includes(n))
+   $('reach').textContent=(known.length===companyNames.length?'Search all '+known.length:'Search '+known.length)+' career sources · '+companies.length+' supported for form checks'
+   $('eligible').textContent=companies.join(', ')||'No eligible companies.'
+   for(const opt of document.querySelectorAll('[data-add="priority"] option'))opt.disabled=excluded.includes(opt.value)
+   $('company-count').textContent=excluded.length||priority.length?excluded.length+' excluded · '+priority.length+' priority':'Optional'
+   $('company-feedback').textContent=(unknown.length?'Outside our boards · '+unknown.join(', ')+'. ':'')+(priority.length?'Priority · '+priority.join(', '):'')
+   if(!companies.length)err.textContent='No eligible companies. Change exclusions to enable auto-apply.'
+   else if(start)start.disabled=false
+   return {filters,companies}
+  }catch(e){err.textContent=e.message}
+ }
+ for(const k of ['priority','excluded'])$('company-'+k).oninput=()=>{
+  const q=$('company-'+k).value.split(',').pop().trim().toLowerCase()
+  document.querySelector('[data-add="'+k+'"]').innerHTML='<option value="">+ Choose a company · type above to filter</option>'+companyNames.filter(n=>n.toLowerCase().includes(q)).slice(0,60).map(n=>'<option>'+esc(n)+'</option>').join('')
+  update()
+ }
+ document.querySelectorAll('[data-add]').forEach(s=>s.onchange=()=>{
+  const k=s.dataset.add,other=k==='excluded'?'priority':'excluded'
+  if(!s.value)return
+  const current=read(k)
+  if(current.length&&!companyNames.includes(current.at(-1))&&s.value.toLowerCase().includes(current.at(-1).toLowerCase()))current.pop()
+  if(!current.includes(s.value))current.push(s.value)
+  $('company-'+k).value=current.join(', ')
+  if(k==='excluded')$('company-'+other).value=read(other).filter(n=>n.toLowerCase()!==s.value.toLowerCase()).join(', ')
+  s.value='';update()
+ })
+ const save=async start=>{
+  if(demo)return notify('Demo only. No changes saved.')
+  const selection=update()
+  if(!selection||(start&&!selection.companies.length))return
+  const box=$('daily-auto').closest('.auto')
+  const elems=box.querySelectorAll('button,input,select')
+  elems.forEach(e=>e.disabled=true)
+  try{
+   await api(start?'permit':'filters',{...(start?{...selection,days:Number($('permit-days').value)}:{filters:selection.filters}),revision:view.revision,scope:'all-supported',accept:start})
+   await load();notify(start?'Auto-apply and search are on.':'Limit and preferences saved. Auto-apply is off.')
+  }catch(e){
+   if(!box.isConnected)return
+   elems.forEach(el=>el.disabled=false)
+   update();$('policy-error').textContent=e.message
+  }
+ }
+ $('save-filters').onclick=()=>save(false)
+ if($('start-auto'))$('start-auto').onclick=()=>save(true)
+ update()
+}
+async function confirmRequest(e,path,payload){
+ const b=e.submitter;b.disabled=true
+ try{await api(path,payload);modal.close();await load();notify(path==='permit'?'Automatic applications enabled':'Queued for one cloud attempt. Follow its status in Applications.')}
+ catch(err){if($('notice'))$('notice').textContent=err.message;else notify(err.message);b.disabled=false}
+}
+async function reviewForm(j){
+ modal.dataset.returnId=j.id
+ const form=await api('prepare',{id:j.id,revision:data.revision})
+ const f=data.files.find(f=>f.id===j.pdf),m=data.mailbox
+ const blocked=[...form.manual]
+ if(data.managed)blocked.push('Draft only. The candidate must authorize submissions after handoff.');else if(!m||m.email!==data.profile.email||m.state!=='linked')blocked.push('Connect matching Gmail in Settings before submitting.')
+ const fields=form.fields.map(x=>{
+  const title=esc(x.label)
+  const policyLink=x.policyLink?'<p><a class="textlink" target="_blank" rel="noopener noreferrer" href="'+esc(x.policyLink)+'">View employer policy ↗</a></p>':''
+  if(x.source==='profile'&&!x.value&&x.required)blocked.push('Add '+x.label+' in Settings.')
+  if(x.source==='profile')return policyLink+'<div class="answer"><span>'+title+'</span><b>'+esc((x.name==='resume'?f?.filename:x.value)||'Missing')+'</b></div>'
+  if(blocked.length)return '<div class="answer"><span>'+title+'</span><b>Complete on employer site</b></div>'
+  if(x.notice)return '<p>'+noticeLinks(x.notice)+'</p><label class="ticks"><input type="checkbox" required name="'+esc(x.name)+'" value="Acknowledge/Confirm">'+title+'</label>'
+  if(x.policy&&x.options.length===1)return policyLink+'<label class="ticks"><input type="checkbox" required name="'+esc(x.name)+'" value="'+esc(x.options[0])+'">'+title+'</label>'
+  const rec=!x.options.length&&!x.notice&&!x.policy?suggest(x.label,data.profile):null
+  const hint=rec?'<small class="mini">Suggested from your profile · '+esc(rec.value)+' · review before using</small>':''
+  const options=x.options.map(v=>'<option>'+esc(v)+'</option>').join('')
+  return policyLink+'<label>'+title+hint+(options?'<select name="'+esc(x.name)+'" required><option value="">Choose an answer</option>'+options+'</select>':'<textarea rows="3" required maxlength="2500" name="'+esc(x.name)+'"></textarea>')+'</label>'
+ }).join('')
+ modal.innerHTML='<div class="row"><strong>'+esc(j.company)+'</strong>'+btn('Close ×','close','textlink')+'</div><h2>'+esc(j.title)+'</h2><p>'+esc(j.location)+'</p>'+(form.kind?'<p>Final form checks run on the employer site. Extra questions and verification return to review.</p>':'')+(form.fields.some(x=>x.source==='answer')?'<p>'+btn('Save recurring answers in Settings','answers','textlink',form.board)+' · Saving pauses automatic applications.</p>':'')+'<form id="review">'+fields+'<p class="error" id="notice">'+esc(blocked.join(' '))+'</p>'+(blocked.length?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(j.url)+'">Open employer site ↗</a>':'<label class="ticks"><input type="checkbox" required>I confirm these answers and authorize one real application to '+esc(j.company)+' for this job using the PDF shown above.</label><button class="btn primary">Queue application</button>')+'</form>'
+ if(!modal.open)modal.showModal()
+ $('review').onsubmit=async e=>{e.preventDefault();if(!blocked.length)await confirmRequest(e,'queue',{id:j.id,revision:data.revision,signature:form.signature,answers:Object.fromEntries(new FormData(e.target)),accept:true})}
+}

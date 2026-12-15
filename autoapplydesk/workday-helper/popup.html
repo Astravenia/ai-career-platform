@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Workday helper</title>
+<style>body{padding:18px;width:315px;color:#16304b;font:14px/1.5 system-ui}h1{font-size:20px}button{margin-top:14px;border:0;border-radius:8px;background:#2355b6;padding:10px;color:white}button:disabled{opacity:.5}#status{overflow-wrap:anywhere}input{width:100%}</style>
+<h1>Workday helper</h1><p>On the matching Workday application, select the private file exported from AutoApplyDesk. Only blank contact fields on this page will be filled. Check your answers before continuing.</p>
+<label>Job-specific file<input id="file" type="file" accept=".json"></label>
+<p id="review"></p><button id="fill" disabled>Fill this page</button><p id="status" role="status"></p>
+<script type="module" src="popup.mjs"></script></html>

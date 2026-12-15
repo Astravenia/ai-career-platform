@@ -1,0 +1,6 @@
+{
+ "manifest_version":3,"name":"AutoApplyDesk · Workday helper","version":"0.21.0",
+ "description":"Fill blank contact and selected profile fields for one verified Workday posting, on your explicit click.",
+ "permissions":["activeTab","scripting"],
+ "action":{"default_popup":"popup.html"}
+}

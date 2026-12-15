@@ -1,0 +1,6 @@
+AutoApplyDesk Workday helper for Chrome and Edge
+
+Extract the zip, review the code and use Load unpacked in your browser’s Extensions page with developer mode on. No persistent host permission is requested. On an individual Workday role in AutoApplyDesk, export the job-specific contact file. Keep it private. Open the employer’s original application and sign in yourself. From the extension icon select that file, verify the displayed applicant and role, then choose Fill this page. Inspect the values before continuing. Delete the file after use.
+
+The helper recognizes a narrow set of visible English fields with matching Workday identifiers on the same job path. Alternate domains, many application routes, accounts, passwords, tests, agreements, file uploads, custom questions and submission remain manual. There is no background process, analytics, external server or extension storage. Filling a field can transmit it to the employer immediately. Use only with permission.
+\nOptional profile fields include education, links, employer and title when explicitly exported. Delete the private JSON after use. Review all entries and complete login, documents, declarations and final submission on Workday.\n

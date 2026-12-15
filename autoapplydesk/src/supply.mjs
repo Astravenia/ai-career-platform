@@ -1,0 +1,93 @@
+import {analystTitle,duties} from '../public/duties.mjs'
+import {compatibleCompanies,sources,smallBoard} from '../public/catalog.mjs'
+import {DAY,eligible} from '../public/freshness.mjs'
+import {description} from './descriptions.mjs'
+import {constraints} from './hosted.mjs'
+import {one,exec,all,refresh} from './queue.mjs'
+
+export const tables=[
+ 'CREATE TABLE IF NOT EXISTS analyst_evidence(job TEXT PRIMARY KEY, title TEXT NOT NULL, checked INTEGER NOT NULL, retry INTEGER NOT NULL, evidence TEXT NOT NULL, risk TEXT NOT NULL)',
+ 'CREATE INDEX IF NOT EXISTS by_publish22 ON posting_meta(published)',
+ 'CREATE INDEX IF NOT EXISTS by_checked22 ON analyst_evidence(checked)',
+ 'CREATE TABLE IF NOT EXISTS focus22(board TEXT PRIMARY KEY, newest INTEGER NOT NULL, attempted INTEGER NOT NULL DEFAULT 0)',
+ 'CREATE INDEX IF NOT EXISTS by_attempt22 ON focus22(attempted)'
+]
+const supported=new Set(compatibleCompanies)
+const hour=3600000
+const junior=/\b(?:vp|principal|director|manager|lead|sr|senior|staff|head|intern|internship)\b/i
+const targets=/\b(?:analyst|analytics|machine learning|data scien(?:ce|tist)|applied scientist|ml engineer|business intelligence)\b/i
+export const target=j=>targets.test(j.title)&&!junior.test(j.title)
+// Refresh small and active employers without taking slots away from broad discovery.
+export async function hotBoards(db,now){
+ const list=await all(db,"SELECT f.board,f.newest FROM focus22 f LEFT JOIN meta m ON m.k=f.board WHERE f.newest>? AND f.attempted<? AND coalesce(m.v,0)<? ORDER BY f.attempted ASC,f.newest DESC,f.board LIMIT 48",now-7*DAY,now-hour,now-hour)
+ const seen=new Set()
+ const sorted=list.filter(x=>Object.hasOwn(sources,x.board)&&supported.has(sources[x.board]))
+ const priority=sorted.filter(x=>x.newest>=now-DAY&&smallBoard(x.board)).slice(0,3)
+ for(const {board} of [...priority,...sorted])if(seen.size<6)seen.add(board)
+ if(seen.size)await exec(db,"UPDATE focus22 SET attempted=? WHERE board IN (SELECT value FROM json_each(?))",now,JSON.stringify([...seen]))
+ return [...seen]
+}
+export async function indexHot(db,now){
+ // Rebuild from the recent date index so inactive pages age out automatically.
+ const hits=await all(db,"SELECT j.id,j.title,m.published FROM posting_meta m INDEXED BY by_publish22 JOIN jobs j ON j.id=m.id WHERE m.published>? AND m.published<=? AND m.dated=1 AND j.seen>?",now-7*DAY,now,now-DAY)
+ const newest=new Map()
+ for(const row of hits){
+  const k=row.id.split(':')[0]
+  if(target(row)&&supported.has(sources[k]))newest.set(k,Math.max(newest.get(k)||0,row.published))
+ }
+ const records=[...newest]
+ for(let i=0;i<records.length;i+=500)await exec(db,"INSERT INTO focus22(board,newest) SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?) WHERE 1 ON CONFLICT(board) DO UPDATE SET newest=excluded.newest WHERE excluded.newest<>focus22.newest",JSON.stringify(records.slice(i,i+500)))
+ await exec(db,'DELETE FROM focus22 WHERE newest<=?',now-7*DAY)
+ await exec(db,'DELETE FROM analyst_evidence WHERE checked<?',now-8*DAY)
+ await exec(db,"INSERT OR REPLACE INTO meta VALUES('focus22-at',?)",now)
+}
+export function publicFacts(j,text){
+ const evidence=duties(j.title,text)
+ const flags=constraints({level:'graduate',work:'yes',sponsor:'yes'},text)
+ const risk=[]
+ if(flags.some(x=>/years of experience/i.test(x)))risk.push('experience')
+ if(flags.some(x=>/sponsorship restriction/i.test(x)))risk.push('sponsor')
+ if(flags.some(x=>/clearance|export license|employer.s restrictions/i.test(x)))risk.push('restrictions')
+ return {evidence,risk:risk.join(' ')}
+}
+export async function enrichRecent(db,now,read=description){
+ const pool=await all(db,"SELECT j.*,m.dated,m.published FROM posting_meta m INDEXED BY by_publish22 JOIN jobs j ON j.id=m.id LEFT JOIN analyst_evidence e ON e.job=j.id WHERE m.published>? AND m.published<=? AND j.seen>? AND m.dated=1 AND (e.job IS NULL OR e.title<>j.title OR e.retry<=?) ORDER BY m.published DESC",now-7*DAY,now,now-DAY,now)
+ const options=pool.filter(j=>eligible(j,now)&&analystTitle(j.title))
+ options.sort((a,b)=>Number(supported.has(b.company))-Number(supported.has(a.company)))
+ const companies=new Set()
+ const selected=[]
+ for(const j of options){
+  if(companies.has(j.company))continue
+  selected.push(j);companies.add(j.company)
+  if(selected.length===5)break
+ }
+ let checked=0,positive=0
+ await Promise.all(selected.map(async j=>{
+  let evidence='',risk='',retry=now+hour
+  try{
+   const facts=publicFacts(j,await read(j))
+   evidence=facts.evidence;risk=facts.risk;retry=now+12*hour;checked++
+   if(evidence)positive++
+  }catch{risk='unavailable'}
+  await exec(db,"INSERT INTO analyst_evidence VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET checked=excluded.checked,title=excluded.title,retry=excluded.retry,evidence=excluded.evidence,risk=excluded.risk WHERE excluded.checked>analyst_evidence.checked",j.id,j.title,now,retry,evidence,risk)
+ }))
+ return {checked,positive}
+}
+// Additional queue messages read only public career pages. Slot claim makes
+// duplicated deliveries harmless. No resume, answers or account ID is required.
+export async function runSupply(env,slot,now=Date.now(),read=description,scan=refresh){
+ const db=env.DB
+ if(!Number.isSafeInteger(slot)||slot>Math.floor(now/60000)||now-slot*60000>5*60000)return
+ const lock=await exec(db,"INSERT INTO meta VALUES('supply22-slot',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE v<excluded.v",slot)
+ if(!lock.meta.changes)return
+ if(!await one(db,"SELECT 1 FROM meta WHERE k='focus22-at' AND v>?",now-15*60000))await indexHot(db,now)
+ const due=await hotBoards(db,now)
+ const readings=await enrichRecent(db,now,read)
+ let refreshed=0
+ const lane=async()=>{while(due.length){const key=due.shift();try{await scan(db,key);refreshed++}catch{}}}
+ await Promise.all([lane(),lane(),lane()])
+ const key='supply22:'+Math.floor(now/DAY)+':'
+ await exec(db,"INSERT INTO meta VALUES(?,?),(?,?),(?,?) ON CONFLICT(k) DO UPDATE SET v=v+excluded.v",key+'refreshed',refreshed,key+'checked',readings.checked,key+'positive',readings.positive)
+ await exec(db,"INSERT INTO meta VALUES('supply22-run',?) ON CONFLICT(k) DO UPDATE SET v=max(v,excluded.v)",now)
+ return {...readings,refreshed}
+}

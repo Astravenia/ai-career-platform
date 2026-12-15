@@ -1,0 +1,37 @@
+# AutoApplyDesk 0.22.1
+
+Free, self-hostable job search and application tracker. No subscription, checkout or billing credentials. Infrastructure and external service charges depend on the host. Visit /demo without signing in. The demo uses sample data and does not connect to private APIs. Registration can be configured separately. This source archive defaults to invitations for self-hosting.
+
+## Local development
+
+Use Node 24 or newer with node:sqlite, npm and Python 3. Run these commands in the extracted source directory.
+
+    npm ci
+    npm test
+    npm run db:local
+    npm run dev -- --port 8792
+
+Open http://127.0.0.1:8792/demo for sample data. For a fresh local workspace, use node scripts/invite.mjs --local /tmp/desk-key-new with an unused private path. Keep the key outside the project. Run npm run test:local from another terminal with the local server running and a disposable database. The integration suite creates test accounts. Use fixtures for dispatch tests. Never aim tests at an employer or a live user database.
+
+## Deploy your own instance
+
+1. Review src/google.mjs and src/worker.mjs. Replace the canonical app and preview hosts with domains you control. Review links and operator contacts in public/index.html, public/desk.mjs, public/privacy.html, the remaining public files and host-specific tests. Use your own brand and privacy notice.
+2. Authenticate Wrangler to your own account. Run npx wrangler d1 create autoapplydesk-beta and replace the placeholder database_id in wrangler.jsonc. Initialize a NEW database with npx wrangler d1 execute autoapplydesk-beta --remote --file schema.sql after checking the target. For an existing database, back it up, check older migrations against its schema and test on a clone. Version 0.21 adds tables and indexes lazily on startup.
+3. Run npx wrangler queues create autoapplydesk-tasks and configure the Worker domain, assets, D1, Queues and browser bindings. Adjust the names in wrangler.jsonc and scripts if needed. Review the per-minute cron, browser usage and spending controls before deployment.
+4. Configure a Google OAuth web client with the callback /api/callback on the exact served origin. Store GOOGLE_ID, GOOGLE_SECRET and MAIL_KEY with npx wrangler secret put for each name. Generate a private 32-byte key with openssl rand -hex 32 and protect backups. Losing that key prevents decryption of linked tokens. Google access, scopes and verification are separate from app invitations.
+5. Set ADMIN_HASH privately to the SHA-256 hex digest of the normalized lowercase verified operator email. Optional BETA_USERS is a comma-separated list of email digests. With SIGNUP set to invite, use Operations & invitations to grant access. Share invitations yourself. Only set SIGNUP to open after reviewing OAuth access, privacy obligations, abuse controls and capacity.
+6. Run python3 scripts/release.py to produce the downloadable source. Inspect its contents, including any new files you added. The script strips operator configuration, it cannot detect every secret in custom code. Use npx wrangler deploy --dry-run, then npm run deploy after checking the target and bindings. Verify /api/health after the first scheduled probe, /api/coverage and the operator dashboard. Maintain a rollback version and test restoration before onboarding users.
+
+## Scope and operation
+
+- The directory counts boards. Active employers and recently published openings are separate measurements. Search favors the first 24 hours. Automatic submission requires a known, recent posting within seven days and an active grant. Older or undated openings may still be researched manually.
+- Greenhouse, Ashby and Lever support selected hosted forms. Employers can change their requirements. Unknown answers, personal declarations, identity checks and challenges can require a human. Installation instructions for the optional Workday helper are in workday-helper/README.txt. The user reviews fields, uploads and submits on Workday.
+- Local similarity suggestions are for review. Tailoring reorders existing resume bullets and prepares a letter draft in the browser. Review before exporting. Scheduled submissions use the approved resume. Gmail outcome tracking is optional and matching can miss messages. Submitted, receipt and manual counts measure different things.
+- Optional matching for Data Analyst uses a related title, a named tool and work such as querying data, producing dashboards or measuring experiments. It uses deterministic rules, with the current posting checked again before a form can be submitted. Existing grants retain their original scope unless their owner opts in. Related roles with restrictions remain visible in Jobs. Job description checks are shared across workspaces. The production worker stores short labels only.
+- Each minute one public queue task can revisit up to six additional active employers and inspect up to five public descriptions. Coverage reports these successful revisits, reads and matches as daily activity, not unique applications. The extra task uses no personal data. An eligible active source has a one-hour cooldown. With Queues enabled the standard scanner selects 12 directory boards and up to six more from active grants per minute. It rotates through enabled workspaces and fills unused places with public boards. An authorization change alters the refresh mix without giving the scanner permission to send applications. Recently refreshed sources can be skipped.
+- Scheduling uses minute slots, per-account claims and queue consumers. Watch search, dispatch and consumer heartbeats. The global daily browser start limit is a usage guard. Browser seconds are estimates and exclude other resource charges. The deployment still shares a D1 database. Mock volume and duplicate-delivery tests cannot guarantee a daily success count or production capacity.
+- Run python3 scripts/release.py after source changes. Regenerate public/Workday-Helper.zip from workday-helper when changing the extension. Keep credentials, downloaded resumes, mail, databases and logs out of public files and source control.
+
+## Attribution
+
+Original code is MIT licensed, see LICENSE. Preserve the directory attribution and CC BY 4.0 notices in public/sources.txt, PDF.js license in public/pdfjs-license.txt and applicable dependency licenses. The code license conveys no rights to third-party brands, job descriptions or applicant information. No production database, keys or live posting snapshot is distributed.

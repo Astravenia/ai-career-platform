@@ -1,0 +1,61 @@
+import {sources,validJobKey,greenhouseLink,provider} from './catalog.mjs'
+import {analystTitle} from './duties.mjs'
+import {jobFamilies} from './discovery.mjs'
+export {sources} from './catalog.mjs'
+export const roles=['Data Analyst','Data Scientist','Business Analyst','Analytics Engineer','Machine Learning Engineer','Data Engineer','Software Engineer'];
+export const skills=['SQL','Python','R','Tableau','Excel','Power BI','Spark','Looker','dbt','AWS','PyTorch','TensorFlow','Snowflake','Java','React','TypeScript','Go','A/B testing'];
+const synonyms={'Machine Learning Engineer':/machine learning engineer|ml engineer/i,'Software Engineer':/software engineer|backend engineer|frontend engineer|full stack engineer/i};
+const stateCode=/,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)(?:$|[ ,(·-])/
+export function locationOK(s){
+ if(!s)return false
+ if(/\b(?:London, UK|Costa Rica|New Zealand|United Arab Emirates|Philippines|Argentina|Brazil|Colombia|Ireland|Netherlands|Spain|Poland)\b/i.test(s)&&!/\b(?:US|USA|United States)\b/i.test(s))return false
+ if(/\b(?:United States|USA|US)\b|U\.S\./i.test(s))return true
+ if(/\b(?:Canada|United Kingdom|Australia|India|Germany|France|Mexico City|Ontario|British Columbia)\b/i.test(s))return false
+ if(stateCode.test(s)||/\b(?:Alabama|Alaska|Arizona|Arkansas|Colorado|Connecticut|Delaware|Florida|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington State|Wisconsin|Wyoming|Philadelphia|Raleigh|Durham|Houston|Charlotte|Minneapolis|Salt Lake City|Nashville|San Diego|Pittsburgh|Irvine|San Antonio|Santa Clara|Phoenix|Redmond|Boulder|Indianapolis|Baltimore|Columbus|Cincinnati|Kansas City|Bentonville|Detroit|Milwaukee|Reston|Arlington|Las Vegas)\b/i.test(s))return true
+ return /\b(US|USA|United States|New York|NYC|San Francisco|SF|Seattle|Chicago|Boston|California|Los Angeles|Austin|Denver|Atlanta|San Jose|Washington DC|Palo Alto|Mountain View|San Mateo|Miami|Bellevue|Sunnyvale|Portland|Dallas|Menlo Park|South San Francisco|Bay Area)\b/i.test(s);
+}
+export function rank(j,p,found=[],discovery=false){
+ if(p.filters?.excluded?.includes(j.company))return null;
+ let direct=p.roles.find(r=>(synonyms[r]||new RegExp('\\b'+r+'s?\\b','i')).test(j.title));
+ const relatedAnalyst=p.includeDataEntry===true&&p.roles.includes('Data Analyst')&&/\bdata (?:entry|monitoring|quality) analysts?\b/i.test(j.title)
+ if(!direct&&relatedAnalyst)direct='Data Analyst'
+ if(!direct&&p.analystSpecialties===true&&!p.filters?.analystDuties&&p.roles.includes('Data Analyst')&&/\b(?:product|operations|business intelligence|reporting|revenue operations|customer insights|consumer insights|marketing analytics|fraud|credit risk|pricing|growth|analytics|risk data|financial data) analyst\b/i.test(j.title))direct='Data Analyst'
+ const evidence=!!j.evidence&&analystTitle(j.title)&&p.roles.includes('Data Analyst')
+ const dutyMatch=!direct&&evidence&&p.filters?.analystDuties===true
+ if(dutyMatch)direct='Data Analyst'
+ const role=direct||(discovery&&jobFamilies(j.title).find(r=>p.roles.includes(r)))
+ if(!role||!locationOK(j.location))return null;
+ const internship=/\b(?:interns?|internships?|co[- ]?op)\b/i.test(j.title);
+ const junior=/\b(?:university grad|new grad|entry.level|early career|recent grad|campus hire)/i.test(j.title);
+ const degree=/\bhigh school\b/i.test(j.title)?'school':/\b(?:ph\.?\s?d|doctoral|doctorate)\b/i.test(j.title)?'phd':/\bmaster(?:['’]?s)?\b/i.test(j.title)?'master':/\bbachelor(?:['’]?s)?\b/i.test(j.title)?'bachelor':null;
+ if(degree&&p.degree!==degree)return null;
+ if((p.level==='intern')!==internship)return null;
+ const senior=/\b(senior|sr|staff|principal|director|lead|manager|head|vp|vice president|distinguished|managing partner|vice[- ]president|executive director)\b/i.test(j.title);
+ if(p.level!=='experienced'&&senior||p.level==='experienced'&&junior)return null;
+ const remote=/remote/i.test(j.location),city=p.city&&j.location.toLowerCase().includes(p.city.toLowerCase());
+ if(p.remote==='only'&&!remote||p.city&&!city&&!(remote&&p.remote!=='office')||p.remote==='office'&&remote&&!city&&!j.location.includes(','))return null;
+ const key=role.includes('Analyst')?['SQL','Excel','Power BI','Tableau','Python','Looker']:role==='Software Engineer'?['TypeScript','React','Python','Go','Java']:['SQL','Python','R','dbt','PyTorch','TensorFlow','Spark','AWS','Snowflake'];
+ const related=found.filter(v=>key.includes(v)).slice(0,3);
+ const risks=String(j.risk||'').split(' ')
+ const caution=risks.includes('restrictions')?'Employer restrictions':p.sponsor==='yes'&&risks.includes('sponsor')?'Sponsorship restriction':p.level==='graduate'&&risks.includes('experience')?'Experience requirement':''
+ const labels=[role,city?p.city:remote?'US remote':'United States',...related];
+ const priority=p.filters?.priority?.includes(j.company)||false;
+ if(evidence)labels.push('Job description evidence · '+j.evidence)
+ if(caution)labels.push(caution)
+ if(priority)labels.unshift('Priority');
+ if(!direct)labels.unshift('Related role')
+ return {...j,priority,caution,dutyMatch,related:!direct,score:Math.min(99,(evidence?5:0)+(direct?67:59)+(city?10:6)+(junior&&p.level!=='experienced'?8:0)+related.length*5),reason:labels.join(' · ')};
+}
+export function shortlist(jobs,p,found){return jobs.map(j=>rank(j,p,found)).filter(Boolean).sort((a,b)=>Number(b.priority)-Number(a.priority)||b.score-a.score||a.title.localeCompare(b.title))}
+export function jobLocation(board,j){
+ const label=j.location?.name||''
+ if(board!=='cloudflare')return label
+ const cities=j.metadata?.find(x=>x.name==='Job Posting Location')?.value
+ return Array.isArray(cities)?cities.filter(locationOK).map(String).join(' · ')+(cities.some(locationOK)?' ('+label+')':''):label
+}
+export function boardJobs(board,rows){
+ return rows.filter(j=>validJobKey(board+':'+j.id)&&j.title&&locationOK(jobLocation(board,j))&&(jobFamilies(j.title).length||roles.some(r=>(synonyms[r]||new RegExp(r,'i')).test(j.title)))).map(j=>({
+ id:board+':'+j.id,company:sources[board],title:j.title.slice(0,180),location:jobLocation(board,j).slice(0,200),
+ url:provider(board)==='greenhouse'?greenhouseLink(board,j):j.publicUrl
+ }))
+}

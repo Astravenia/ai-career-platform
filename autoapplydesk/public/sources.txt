@@ -1,0 +1,10 @@
+AutoApplyDesk 0.22.1 · Public source directory
+Adapted from StoreSignal HQ, ATS Job Boards (2026-12 snapshot, CC BY 4.0).
+https://huggingface.co/datasets/storesignalhq/ats-job-boards
+Adapted from LastRoundAI Hiring Data, ATS Company Directory (2026-08, CC BY 4.0).
+https://github.com/fyrosofttech/lastroundai-hiring-data/tree/main/ats-directory
+License and attribution terms: https://creativecommons.org/licenses/by/4.0/
+Additional employer links discovered from SimplifyJobs public position links and verified against public career pages where sampled.
+https://github.com/SimplifyJobs/New-Grad-Positions
+Changes include selection of providers, duplicate removal, display name cleanup, tenant mapping, board size bands and independent live feed checks.
+The directory is a list of sources to check. The number currently refreshed and the employers returning matching US jobs are separate metrics at /api/coverage.
