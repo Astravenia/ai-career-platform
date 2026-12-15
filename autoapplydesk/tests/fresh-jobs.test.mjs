@@ -379,3 +379,44 @@ test('Workday delayed responses cannot shorten an active cooldown or mark a fail
  assert.deepEqual(await dueBoards({DB:db},minute,time+10800001),plan)
  assert.equal((await db.prepare('SELECT COUNT(*) n FROM meta WHERE k=?').bind('hpe').first()).n,0)
 })
+
+test('Expired Lever listings leave both recheck slots for visible jobs without renewing their evidence',async t=>{
+ const db=await fixture(t)
+ const board=Object.keys(sources).find(b=>provider(b)==='lever')
+ const rows=[1,2,3,4].map(n=>{
+  const id='11000000-0000-4000-b000-'+String(n).padStart(12,'0')
+  const hostedUrl='https://jobs.lever.co/'+upstreamSlug(board)+'/'+id
+  return {id,hostedUrl,applyUrl:hostedUrl+'/apply',text:'Data Analyst',country:'US',categories:{location:'Seattle'},createdAt:time-n}
+ })
+ const dates=[time-60*DAY,time-30*DAY,time-2*DAY,time-DAY]
+ let calls=[]
+ async function scan(at){
+  calls=[]
+  await refresh(db,board,async url=>{
+   if(url.startsWith('https://api.lever.co/'))return Response.json(rows)
+   const i=rows.findIndex(r=>r.hostedUrl===url)
+   calls.push(i)
+   const doc={'@context':'https://schema.org','@type':'JobPosting',title:rows[i].text,datePosted:new Date(dates[i]).toISOString()}
+   return new Response('<meta property="og:url" content="'+url+'"><a href="'+url+'/apply">Apply</a><script type="application/ld+json">'+JSON.stringify(doc)+'</script>',{headers:{'content-type':'text/html'}})
+  },at)
+  return inventory(db,at)
+ }
+ await scan(time)
+ assert.deepEqual(calls,[0,1])
+ assert.equal((await scan(time+DAY/2)).week,2)
+ assert.deepEqual(calls,[2,3])
+ const report=await scan(time+1.5*DAY)
+ assert.deepEqual(calls,[2,3])
+ assert.deepEqual([report.openings,report.dated,report.week,report.day],[2,2,2,0])
+ const meta=await db.prepare('SELECT published,dated FROM posting_meta ORDER BY id').bind().all()
+ assert.deepEqual(meta.results.map(x=>x.published),dates)
+ assert.deepEqual(meta.results.map(x=>x.dated),[0,0,1,1])
+ await scan(time+2*DAY)
+ assert.deepEqual(calls,[])
+ rows[0].text='Business Analyst'
+ await scan(time+2*DAY+1)
+ assert.deepEqual(calls,[0])
+ await scan(time+7*DAY)
+ assert.ok(calls.includes(1))
+ assert.equal((await db.prepare('SELECT count(*) n FROM applications').bind().first()).n,0)
+})

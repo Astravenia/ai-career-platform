@@ -198,3 +198,26 @@ test('A fresh posting with a title-only tenure requirement remains visible but c
   assert.equal((await run(name)).ready,true)
  }
 })
+
+test('Lever skips only verified ages outside discovery and never extends the seven-day cache clock',async()=>{
+ const r=fixture(1)
+ const run=async (date,at,change={})=>{
+  const history=[{id:r.id,url:u,title:r.text,loc:'Seattle · United States',checked:now,date,...change}]
+  let calls=0
+  const items=await fetchBoard(k,async url=>{
+   if(url.startsWith('https://api.lever.co/'))return Response.json([r])
+   calls++
+   return new Response(null,{status:503})
+  },history,at)
+  assert.equal(items[0].first_published,null)
+  return calls
+ }
+ const iso=t=>new Date(t).toISOString()
+ const at=now+DAY,cutoff=iso(at-30*DAY)
+ assert.equal(await run(cutoff,at),0)
+ assert.equal(await run(iso(at-30*DAY+1),at),1)
+ assert.equal(await run(cutoff,now+7*DAY-1),0)
+ assert.equal(await run(cutoff,now+7*DAY),1)
+ for(const invalid of [null,'bad',iso(now+1)])assert.equal(await run(invalid,at),1)
+ for(const change of [{url:row(2).hostedUrl},{title:'Changed'},{loc:'Changed'},{checked:at+1}])assert.equal(await run(cutoff,at,change),1)
+})

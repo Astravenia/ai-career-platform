@@ -1,7 +1,7 @@
 import {provider,upstreamSlug,uuidPattern} from '../public/catalog.mjs'
 import {boardJobs} from '../public/match.mjs'
 import {analystTitle} from '../public/duties.mjs'
-import {sourceDate,DAY,AUTO_DAYS} from '../public/freshness.mjs'
+import {sourceDate,DAY,AUTO_DAYS,MAX_DAYS} from '../public/freshness.mjs'
 
 // A public Lever list may supply only createdAt. It can order a limited
 // look-up budget, but it cannot prove when an opening was advertised.
@@ -95,14 +95,18 @@ export async function dateLeverRows(board,items,raw,request,history,now){
   const same=last&&last.title===key.title&&last.loc===key.loc&&last.url===url&&
    Number.isSafeInteger(last.checked)&&last.checked<=now&&last.checked>now-7*DAY
   const checked=same?last.checked:0
-  const valid=same&&sourceDate(last.date,checked)
-  if(valid&&checked>now-DAY){
+  const published=same&&sourceDate(last.date,checked)
+  if(published&&checked>now-DAY){
    j.first_published=last.date
    keep.push(last)
    continue
   }
+  // The store pins the earliest publication. A matching posting already
+  // outside discovery cannot become visible by rechecking a newer date.
+  // Preserve the original check time for rotation only, never as fresh proof.
+  if(published&&published<=now-MAX_DAYS*DAY){keep.push(last);continue}
   // A transient failure gets a short cooldown but cannot grant eligibility.
-  if(same&&!valid&&checked>now-3600000){keep.push(last);continue}
+  if(same&&!published&&checked>now-3600000){keep.push(last);continue}
   const hint=Number.isSafeInteger(row.createdAt)&&row.createdAt>0&&row.createdAt<=now?row.createdAt:0
   const junior=!/\b(?:sr|senior|staff|manager|director|principal|lead)\b/i.test(j.title)
   const data=analystTitle(j.title)||/\b(?:data analyst|data scientist|business analyst|machine learning engineer)\b/i.test(j.title)
