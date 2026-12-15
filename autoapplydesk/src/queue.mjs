@@ -1,3 +1,4 @@
+import {leverHistory} from './lever-date.mjs'
 import {initializeBoards} from './bootstrap.mjs'
 import {compatibleCompanies} from '../public/catalog.mjs'
 import {liveGate,liveArgs} from './postings.mjs'
@@ -15,9 +16,9 @@ export async function hash(x){
 export const all=async (db,q,...v)=>(await db.prepare(q).bind(...v).all()).results;
 export const one=(db,q,...v)=>db.prepare(q).bind(...v).first();
 export const exec=(db,q,...v)=>db.prepare(q).bind(...v).run();
-export async function refresh(db,board){
- const t=Date.now();
- const items=await fetchBoard(board)
+export async function refresh(db,board,request=fetch,t=Date.now()){
+ const history=provider(board)==='lever'?await leverHistory(db,board,t):[]
+ const items=await fetchBoard(board,request,history,t)
  return storeBoard(db,board,items,t,items.total)
 }
 export async function matches(db,a,mode="strict"){

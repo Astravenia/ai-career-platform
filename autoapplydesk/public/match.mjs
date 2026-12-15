@@ -14,6 +14,17 @@ export function locationOK(s){
  if(stateCode.test(s)||/\b(?:Alabama|Alaska|Arizona|Arkansas|Colorado|Connecticut|Delaware|Florida|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington State|Wisconsin|Wyoming|Philadelphia|Raleigh|Durham|Houston|Charlotte|Minneapolis|Salt Lake City|Nashville|San Diego|Pittsburgh|Irvine|San Antonio|Santa Clara|Phoenix|Redmond|Boulder|Indianapolis|Baltimore|Columbus|Cincinnati|Kansas City|Bentonville|Detroit|Milwaukee|Reston|Arlington|Las Vegas)\b/i.test(s))return true
  return /\b(US|USA|United States|New York|NYC|San Francisco|SF|Seattle|Chicago|Boston|California|Los Angeles|Austin|Denver|Atlanta|San Jose|Washington DC|Palo Alto|Mountain View|San Mateo|Miami|Bellevue|Sunnyvale|Portland|Dallas|Menlo Park|South San Francisco|Bay Area)\b/i.test(s);
 }
+// Check the lower bound of an explicit experience requirement in the title.
+// Ranges beginning at 0 or 1 and clearly optional tenure remain discoverable.
+export function graduateTenure(title){
+ const ranges=/\b(\d{1,2})\s*(?:\+|(?:[-–—]|to)\s*\d{1,2})?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp)\b/gi
+ for(const m of String(title||'').matchAll(ranges)){
+  const before=title.slice(0,m.index),after=title.slice(m.index+m[0].length)
+  if(/\b(?:preferred|optional|up to|maximum|max)\s*[:\-]?\s*$/i.test(before)||/^\s*(?:is\s+)?(?:preferred|optional|a plus|nice to have)\b/i.test(after))continue
+  if(Number(m[1])>=2)return true
+ }
+ return false
+}
 export function rank(j,p,found=[],discovery=false){
  if(p.filters?.excluded?.includes(j.company))return null;
  let direct=p.roles.find(r=>(synonyms[r]||new RegExp('\\b'+r+'s?\\b','i')).test(j.title));
@@ -39,7 +50,7 @@ export function rank(j,p,found=[],discovery=false){
  const key=role.includes('Analyst')?['SQL','Excel','Power BI','Tableau','Python','Looker']:role==='Software Engineer'?['TypeScript','React','Python','Go','Java']:['SQL','Python','R','dbt','PyTorch','TensorFlow','Spark','AWS','Snowflake'];
  const related=found.filter(v=>key.includes(v)).slice(0,3);
  const risks=String(j.risk||'').split(' ')
- const caution=risks.includes('restrictions')?'Employer restrictions':p.sponsor==='yes'&&risks.includes('sponsor')?'Sponsorship restriction':p.level==='graduate'&&risks.includes('experience')?'Experience requirement':''
+ const caution=risks.includes('restrictions')?'Employer restrictions':p.sponsor==='yes'&&risks.includes('sponsor')?'Sponsorship restriction':p.level==='graduate'&&(risks.includes('experience')||graduateTenure(j.title))?'Experience requirement':''
  const labels=[role,city?p.city:remote?'US remote':'United States',...related];
  const priority=p.filters?.priority?.includes(j.company)||false;
  if(evidence)labels.push('Job description evidence · '+j.evidence)

@@ -1,4 +1,5 @@
 import {provider,uuidPattern,upstreamSlug} from '../public/catalog.mjs'
+import {dateLeverRows} from './lever-date.mjs'
 import {locationOK} from '../public/match.mjs'
 
 function usLocation(label,country,remote){
@@ -42,7 +43,7 @@ function snapshotRows(board,raw){
   Object.defineProperty(items,'total',{value:raw.length})
   return items
 }
-export async function fetchBoard(board,request=fetch){
+export async function fetchBoard(board,request=fetch,history=[],now=Date.now()){
   const kind=provider(board)
   const read=async url=>{
     const res=await request(url,{redirect:'manual',signal:AbortSignal.timeout(14000)})
@@ -60,7 +61,11 @@ export async function fetchBoard(board,request=fetch){
         if(!row||seen.has(row.id))throw Error('Incomplete Lever snapshot')
         seen.add(row.id);rows.push(row)
       }
-      if(page.length<100) return snapshotRows(board,rows)
+      if(page.length<100){
+        const items=snapshotRows(board,rows)
+        await dateLeverRows(board,items,rows,request,history,now)
+        return items
+      }
     }
     throw Error('Incomplete Lever snapshot')
   }

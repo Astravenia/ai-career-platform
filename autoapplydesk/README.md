@@ -1,4 +1,4 @@
-# AutoApplyDesk 0.22.1+1
+# AutoApplyDesk 0.22.1+2
 
 Free, self-hostable job search and application tracker. No subscription, checkout or billing credentials. Infrastructure and external service charges depend on the host. Visit /demo without signing in. The demo uses sample data and does not connect to private APIs. Registration can be configured separately. This source archive defaults to invitations for self-hosting.
 
