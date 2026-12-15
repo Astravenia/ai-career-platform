@@ -4,7 +4,7 @@ import {verifyLeverDate} from './lever-date.mjs'
 import {normalizeFeed} from './feeds.mjs'
 import {BeforeClick,hasDeclaration,checkPage} from './declarations.mjs'
 import {duties} from '../public/duties.mjs'
-import {rank,graduateTenure} from '../public/match.mjs'
+import {rank,graduateTenure,dataTrack,trackTitle} from '../public/match.mjs'
 
 const cleanPosting=s=>String(s||'').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/<[^>]*>/g,' ').replace(/&(?:amp;)?nbsp;|\s+/g,' ').trim()
 // Mask only the tenure directly tied to an optional qualifier. Preserve offsets
@@ -20,13 +20,15 @@ function requiredTenure(text){
   return ' '.repeat(span.length)
  })
 }
-export function checks(p,content){
+export function checks(p,content,title=""){
  const text=cleanPosting(content)
  const issues=[]
  const visaText=text.replace(/\b(?:without (?:the need for )?|no )sponsorship for (?:an? )?(?:US |U\.S\. )?export licen[cs]e\b/gi,' ')
  if(/\bactive\s+TS\/SCI\s+(?:security\s+)?clearance\s+(?:is\s+)?required\b/i.test(text))issues.push('The employer requires active TS/SCI clearance.')
- if(p.sponsor==='yes'&&/(?:unable to|cannot|do not|does not|will not|not able to|no)\s+(?:provide |offer |support )?(?:employment |immigration |visa )?sponsor|without (?:the need for )?(?:visa )?sponsorship|sponsorship (?:is )?(?:unavailable|not (?:available|provided|offered))/i.test(visaText))issues.push('Check a sponsorship restriction on the employer site.')
- const tenure=requiredTenure(text)
+ if(p.sponsor==='yes'&&/(?:unable to|cannot|can[’\x27]t|do not|don[’\x27]t|does not|doesn[’\x27]t|will not|won[’\x27]t|not able to|no)\s+(?:provide |offer |support )?(?:employment |immigration |visa )?sponsor|without (?:the need for )?(?:visa )?sponsorship|sponsorship (?:is )?(?:unavailable|not (?:available|provided|offered))/i.test(visaText))issues.push('Check a sponsorship restriction on the employer site.')
+ // A posting's lower bound controls eligibility. This never changes answers.
+ const flexible=dataTrack(p)&&trackTitle(title)
+ const tenure=requiredTenure(text).replace(/\b(?:0|1|2)\s*(?:\+|(?:-|–|—|to|&(?:amp;)?(?:ndash|#8211);)\s*\d+)?\s*(?:years?|yrs?)\b/gi,s=>flexible?' '.repeat(s.length):s)
  const years=p.level==='graduate'&&tenure.replace(/\b[01]\s*(?:-|–|—|to|&(?:amp;)?(?:ndash|#8211);)\s*\d+(?=\s*(?:years?|yrs?)\b)/gi,'entry range').match(/\b((?:[2-9]|[1-9]\d)\s*(?:\+|[-–] ?\d+)?)\s*(?:yrs?|years?)\b.{0,45}\b(?:experience|working|building|using|developing|professional)\b/i)
  if(/\bITAR requirements\b|\bsubject to (?:the )?ITAR\b/i.test(text))issues.push('Check ITAR export license requirements for this role.')
  const domainYears=!years&&p.level==='graduate'&&tenure.match(/\b([2-9]|[1-9]\d)(?:\+|\s*[-–]\s*\d+)?\s*years?\s+(?:in|of)\s+(?:an? )?(?:analytics|product analytics|data science|business intelligence|data analytics|process improvement|operations|machine learning|analytical role|similar role)\b/i)
@@ -37,8 +39,8 @@ export function checks(p,content){
 }
 export function constraints(p,content,title=''){
  const text=cleanPosting(content)
- const issues=checks(p,content)
- if(p.level==='graduate'&&graduateTenure(title))issues.push('The title specifies prior experience. Check the minimum before applying.')
+ const issues=checks(p,content,title)
+ if(p.level==='graduate'&&graduateTenure(title,dataTrack(p)&&trackTitle(title)?3:2))issues.push('The title specifies prior experience. Check the minimum before applying.')
  if(hasDeclaration(content))issues.push('Review a declaration in the posting on the employer site.')
  if(p.work!=='yes'||!['yes','no'].includes(p.sponsor))issues.push('Verify work authorization and sponsorship in Settings.')
  if(/(?:no|prohibit(?:s|ed)?|do not (?:use|permit)) (?:the use of )?(?:automated (?:tools|applications|submissions)|bots|ai (?:tools|assistance))|(?:automation|automated applications|ai tools) (?:are |is )?(?:not allowed|prohibited)|(?:active|security) clearance|(?:US|U\.S\.) citizenship required/i.test(text))issues.push('Check the employer’s restrictions directly.')
@@ -56,7 +58,8 @@ export async function hostedPlan(job,p,request=fetch){
  const [doc]=normalizeFeed(board,[raw])
  const original=ash?raw.jobUrl:raw.hostedUrl,apply=raw.applyUrl
  if(!doc||!original||original!==job.url||doc.publicUrl!==original||apply!==original+(ash?'/application':'/apply')||doc.title.trim()!==job.title.trim()||doc.location.name.slice(0,200)!==job.location)throw Error('changed')
- if(!ash&&!doc.first_published)doc.first_published=await verifyLeverDate(board,raw,request)
+ const proof={undated:ash&&raw.publishedAt==null&&raw.isListed===true}
+ if(!ash&&!doc.first_published)doc.first_published=await verifyLeverDate(board,raw,request,Date.now(),proof)
  const description=ash?raw.descriptionPlain:[raw.descriptionPlain,...(raw.lists||[]).map(x=>x.content),raw.additionalPlain].join(' ')
  if(!rank({...job,evidence:duties(job.title,description)},p,[]))throw Error('changed')
  const manual=constraints(p,description,job.title)
@@ -68,7 +71,7 @@ export async function hostedPlan(job,p,request=fetch){
  for(const [name,label] of [['portfolio','Portfolio URL'],['schoolName','University name'],['studyField','Field of study'],['jobTitle','Most recent job title'],['availability','Availability to start']]){
   if(p[name]&&!fields.some(x=>x.name===name))fields.push({name,label,value:p[name],source:'profile',required:false})
  }
- return {kind,board,url:apply,fields,manual,ready:!manual.length&&fields.every(f=>f.value)&&!!p.first&&!!p.last,source:{first_published:doc.first_published},description}
+ return {kind,board,url:apply,fields,manual,ready:!manual.length&&fields.every(f=>f.value)&&!!p.first&&!!p.last,source:{first_published:doc.first_published,undated:proof.undated===true&&raw.publishedAt==null},description}
 }
 
 // Restrict automatic hosted forms to unequivocal profile fields. Never act on a

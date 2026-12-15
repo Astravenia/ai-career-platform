@@ -57,7 +57,10 @@ export function publicFacts(j,text){
  const evidence=duties(j.title,text)
  const flags=constraints({level:'graduate',work:'yes',sponsor:'yes'},text)
  const risk=[]
- if(flags.some(x=>/years of experience/i.test(x)))risk.push('experience')
+ if(flags.some(x=>/years of experience/i.test(x))){
+  const flex=constraints({level:'graduate',roles:['Data Analyst'],filters:{dataTrack:true},work:'yes',sponsor:'yes'},text,j.title)
+  risk.push(flex.some(x=>/years of experience|title specifies/i.test(x))?'experience':'two-years')
+ }
  if(flags.some(x=>/sponsorship restriction/i.test(x)))risk.push('sponsor')
  if(flags.some(x=>/clearance|export license|employer.s restrictions/i.test(x)))risk.push('restrictions')
  return {evidence,risk:risk.join(' ')}
@@ -72,6 +75,14 @@ export async function enrichRecent(db,now,read=description){
   if(companies.has(j.company))continue
   selected.push(j);companies.add(j.company)
   if(selected.length===5)break
+ }
+ if(selected.length<5&&await one(db,"SELECT 1 FROM permits p JOIN accounts a ON a.id=p.uid AND p.revision=a.revision AND p.pdf=a.current_pdf WHERE a.enabled=1 AND p.since<=? AND p.expires>? AND json_type(a.prefs,'$.filters.allowUndated')='true' AND json_type(a.prefs,'$.filters.dataTrack')='true' LIMIT 1",now,now)){
+  const extra=await all(db,"SELECT j.* FROM posting_meta m INDEXED BY by_publish22 JOIN jobs j ON j.id=m.id LEFT JOIN analyst_evidence e ON e.job=j.id WHERE m.published IS NULL AND m.dated=0 AND m.first_seen>? AND m.first_seen<=? AND j.seen>? AND (e.job IS NULL OR e.title<>j.title OR e.retry<=?) ORDER BY m.first_seen DESC",now-7*DAY,now,now-DAY,now)
+  for(const j of extra){
+   if(companies.has(j.company)||!supported.has(j.company)||!analystTitle(j.title))continue
+   selected.push(j);companies.add(j.company)
+   if(selected.length===5)break
+  }
  }
  let checked=0,positive=0
  await Promise.all(selected.map(async j=>{

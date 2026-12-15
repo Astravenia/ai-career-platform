@@ -16,26 +16,35 @@ export function locationOK(s){
 }
 // Check the lower bound of an explicit experience requirement in the title.
 // Ranges beginning at 0 or 1 and clearly optional tenure remain discoverable.
-export function graduateTenure(title){
+export function dataTrack(p){
+ return p?.filters?.dataTrack===true&&p.level==='graduate'&&p.roles?.some(r=>['Data Analyst','Data Scientist','Business Analyst'].includes(r))
+}
+export function trackTitle(title){
+ return /\bdata (?:analysts?|scientists?)\b/i.test(title)||businessTitle(title)||analystTitle(title)
+}
+export function graduateTenure(title,minimum=2){
  const ranges=/\b(\d{1,2})\s*(?:\+|(?:[-–—]|to)\s*\d{1,2})?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp)\b/gi
  for(const m of String(title||'').matchAll(ranges)){
   const before=title.slice(0,m.index),after=title.slice(m.index+m[0].length)
   if(/\b(?:preferred|optional|up to|maximum|max)\s*[:\-]?\s*$/i.test(before)||/^\s*(?:is\s+)?(?:preferred|optional|a plus|nice to have)\b/i.test(after))continue
-  if(Number(m[1])>=2)return true
+  if(Number(m[1])>=minimum)return true
  }
  return false
 }
 export function rank(j,p,found=[],discovery=false){
  if(p.filters?.excluded?.includes(j.company))return null;
  let direct=p.roles.find(r=>(synonyms[r]||new RegExp('\\b'+r+'s?\\b','i')).test(j.title));
+ const broad=dataTrack(p)
+ const core=broad&&(/\bdata scientists?\b/i.test(j.title)?'Data Scientist':/\bdata analysts?\b/i.test(j.title)?'Data Analyst':businessTitle(j.title)?'Business Analyst':null)
+ if(!direct&&core)direct=core
  const relatedAnalyst=p.includeDataEntry===true&&p.roles.includes('Data Analyst')&&/\bdata (?:entry|monitoring|quality) analysts?\b/i.test(j.title)
  if(!direct&&relatedAnalyst)direct='Data Analyst'
- if(!direct&&p.analystSpecialties===true&&!p.filters?.analystDuties&&p.roles.includes('Data Analyst')&&/\b(?:product|operations|business intelligence|reporting|revenue operations|customer insights|consumer insights|marketing analytics|fraud|credit risk|pricing|growth|analytics|risk data|financial data) analyst\b/i.test(j.title))direct='Data Analyst'
+ if(!broad&&!direct&&p.analystSpecialties===true&&!p.filters?.analystDuties&&p.roles.includes('Data Analyst')&&/\b(?:product|operations|business intelligence|reporting|revenue operations|customer insights|consumer insights|marketing analytics|fraud|credit risk|pricing|growth|analytics|risk data|financial data) analyst\b/i.test(j.title))direct='Data Analyst'
  if(direct&&specialtyDataTitle(j.title))direct=undefined
  // A dual-role search with the explicit duty filter must not bypass it.
- if(direct==='Business Analyst'&&businessTitle(j.title)&&p.roles.includes('Data Analyst')&&p.filters?.analystDuties===true)direct=undefined
- const evidence=!!j.evidence&&analystTitle(j.title)&&p.roles.includes('Data Analyst')
- const dutyMatch=!direct&&evidence&&p.filters?.analystDuties===true
+ if(!broad&&direct==='Business Analyst'&&businessTitle(j.title)&&p.roles.includes('Data Analyst')&&p.filters?.analystDuties===true)direct=undefined
+ const evidence=!!j.evidence&&analystTitle(j.title)&&(broad||p.roles.includes('Data Analyst'))
+ const dutyMatch=!direct&&evidence&&(broad||p.filters?.analystDuties===true)
  if(dutyMatch)direct='Data Analyst'
  const role=direct||(discovery&&jobFamilies(j.title).find(r=>p.roles.includes(r)))
  if(!role||!locationOK(j.location))return null;
@@ -51,14 +60,15 @@ export function rank(j,p,found=[],discovery=false){
  const key=role.includes('Analyst')?['SQL','Excel','Power BI','Tableau','Python','Looker']:role==='Software Engineer'?['TypeScript','React','Python','Go','Java']:['SQL','Python','R','dbt','PyTorch','TensorFlow','Spark','AWS','Snowflake'];
  const related=found.filter(v=>key.includes(v)).slice(0,3);
  const risks=String(j.risk||'').split(' ')
- const caution=risks.includes('restrictions')?'Employer restrictions':p.sponsor==='yes'&&risks.includes('sponsor')?'Sponsorship restriction':p.level==='graduate'&&(risks.includes('experience')||graduateTenure(j.title))?'Experience requirement':''
+ const inTrack=!!(broad&&direct&&trackTitle(j.title))
+ const caution=risks.includes('restrictions')?'Employer restrictions':p.sponsor==='yes'&&risks.includes('sponsor')?'Sponsorship restriction':p.level==='graduate'&&(risks.includes('experience')||(!inTrack&&risks.includes('two-years'))||graduateTenure(j.title,inTrack?3:2))?'Experience requirement':''
  const labels=[role,city?p.city:remote?'US remote':'United States',...related];
  const priority=p.filters?.priority?.includes(j.company)||false;
  if(evidence)labels.push('Job description evidence · '+j.evidence)
  if(caution)labels.push(caution)
  if(priority)labels.unshift('Priority');
  if(!direct)labels.unshift('Related role')
- return {...j,priority,caution,dutyMatch,related:!direct,score:Math.min(99,(evidence?5:0)+(direct?67:59)+(city?10:6)+(junior&&p.level!=='experienced'?8:0)+related.length*5),reason:labels.join(' · ')};
+ return {...j,priority,caution,dutyMatch,inTrack,related:!direct,score:Math.min(99,(evidence?5:0)+(direct?67:59)+(city?10:6)+(junior&&p.level!=='experienced'?8:0)+related.length*5),reason:labels.join(' · ')};
 }
 export function shortlist(jobs,p,found){return jobs.map(j=>rank(j,p,found)).filter(Boolean).sort((a,b)=>Number(b.priority)-Number(a.priority)||b.score-a.score||a.title.localeCompare(b.title))}
 export function jobLocation(board,j){

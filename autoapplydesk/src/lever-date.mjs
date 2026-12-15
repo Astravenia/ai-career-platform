@@ -16,7 +16,7 @@ export function leverURL(board,row){
 // Lever can encode ampersands in the structured title. Decode that single
 // entity only, after validating the employer URL and the posting identity.
 const titleMatches=(a,b)=>a.trim()===b.trim()||a.trim().replace(/&amp;/g,'&')===b.trim()
-export function publicationFromHTML(html,url,title,now){
+export function publicationFromHTML(html,url,title,now,state=null){
  const meta=[...html.matchAll(/<meta\s+property="og:url"\s+content="([^"]+)"\s*\/?>/gi)]
  const scripts=[...html.matchAll(/<script\s+type="application\/ld\+json"\s*>([\s\S]*?)<\/script>/gi)]
  if(meta.length!==1||meta[0][1]!==url||scripts.length!==1||!html.includes('href="'+url+'/apply"'))return null
@@ -31,6 +31,8 @@ export function publicationFromHTML(html,url,title,now){
   const limit=sourceDate(/^\d{4}-\d\d-\d\d$/.test(end)?end+'T00:00:00+14:00':end,Number.MAX_SAFE_INTEGER)
   if(!limit||limit<=now)return null
  }
+ // Only a matching, live document can establish that a date is absent.
+ if(state&&doc.datePosted==null)state.undated=true
  const day=doc.datePosted
  if(typeof day!=='string')return null
  if(!/^\d{4}-\d\d-\d\d$/.test(day))return sourceDate(day,now)?day:null
@@ -41,7 +43,7 @@ export function publicationFromHTML(html,url,title,now){
  return sourceDate(lower,now)?lower:null
 }
 
-export async function verifyLeverDate(board,row,request,now=Date.now()){
+export async function verifyLeverDate(board,row,request,now=Date.now(),state=null){
  const url=leverURL(board,row)
  if(!url)return null
  try{
@@ -56,7 +58,7 @@ export async function verifyLeverDate(board,row,request,now=Date.now()){
    if(size>1200000){await reader.cancel();return null}
    html+=decoder.decode(value,{stream:true})
   }
-  return publicationFromHTML(html+decoder.decode(),url,row.text,now)
+  return publicationFromHTML(html+decoder.decode(),url,row.text,now,state)
  }catch{return null}
 }
 

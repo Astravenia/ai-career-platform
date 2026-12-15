@@ -79,7 +79,7 @@ async function api(r,env){
   // Only public board totals. No profile, view, or application data.
   await init21(db)
   const cache=globalThis.caches?.default
-  const cacheKey=new Request(u.origin+'/api/coverage?schema=22d12')
+  const cacheKey=new Request(u.origin+'/api/coverage?schema=22d13')
   const cached=await cache?.match(cacheKey)
   if(cached)return cached
   const metric=async(label,op)=>{

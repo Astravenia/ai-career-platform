@@ -31,6 +31,7 @@ function businessDuties(raw){
  return [tool,dashboards&&'dashboards',analysis&&'analysis',reporting&&'reporting'].filter(Boolean).join(' + ')
 }
 export function analystTitle(title){
+ if(/^(?:(?:junior|entry[ -]level|associate) )?operation analyst(?: i| ii| 1| 2)?$/i.test(String(title||'').trim()))return true
  if(businessTitle(title))return true
  const t=words(title)
  if(/\b(?:security|cyber|soc|network|defen[cs]e|laboratory|lab|cleaning|legal|discovery operations|system administrator|investment banking|compliance officer|clinical trial|therapist|construction|quality assurance|procurement|real estate|officer|vice president|svp|evp|avp|director|principal|lead|head|chief|sr|senior|manager|staff|vp|intern(?:ship)?|co op|iii|iv)\b/i.test(t))return false
