@@ -1,5 +1,15 @@
 // Public job boards. Fields: name, provider, upstream slug, snapshot size, custom Greenhouse host.
 export const extraBoards = {
+  "duetti": ["Duetti", "lever", "duetti", 16, ""],
+  "enablecomp": ["EnableComp", "lever", "enablecomp", 12, ""],
+  "evermore": ["evermore", "ashby", "evermore", 3, ""],
+  "go-augment": ["Augment", "ashby", "go-augment", 16, ""],
+  "gohighlevel": ["HighLevel", "lever", "gohighlevel", 84, ""],
+  "koddi": ["Koddi", "greenhouse", "koddi", 16, ""],
+  "primitive-instruments": ["Primitive Instruments", "ashby", "primitive-instruments", 16, ""],
+  "quo": ["Quo", "ashby", "quo", 16, ""],
+  "tapcheck": ["Tapcheck", "ashby", "tapcheck", 7, ""],
+  "vinci": ["Vinci", "ashby", "vinci", 51, ""],
   "10alabs": ["10a Labs", "greenhouse", "10alabs", 25, ""],
   "10beauty": ["10Beauty", "greenhouse", "10beauty", 7, ""],
   "1x": ["1X", "ashby", "1x", 137, ""],

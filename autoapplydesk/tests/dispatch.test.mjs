@@ -1002,3 +1002,32 @@ test('Analyst I requires an active opt-in, a recent posting and a fresh descript
  assert.equal((await one(db,"SELECT COUNT(*) n FROM applications WHERE uid=? AND status='review'",a.id)).n,1)
  assert.deepEqual(await permit(),before)
 })
+
+test('Adding searchable employers cannot silently widen an existing company snapshot',async()=>{
+ const {db,a,env,allow}=await setup()
+ const company='Koddi',jid='koddi:123456'
+ assert.ok(supported.includes(company))
+ const prior=supported.filter(x=>x!==company)
+ await assert.rejects(activate(env,a,rules,{companies:prior}),/available companies changed/)
+ assert.equal((await one(db,'SELECT count(*) n FROM permits')).n,0)
+ await allow()
+ await exec(db,'UPDATE permits SET companies=? WHERE uid=?',JSON.stringify(prior),a.id)
+ const before=await one(db,'SELECT * FROM permits WHERE uid=?',a.id)
+ const now=Date.now()
+ const j={...job,id:jid,company,url:'https://job-boards.greenhouse.io/koddi/jobs/123456'}
+ await exec(db,'INSERT INTO jobs VALUES(?,?,?,?,?,?)',jid,company,j.title,j.location,j.url,now)
+ await exec(db,'INSERT INTO posting_meta VALUES(?,?,?,?,?,?,?,?,?,?)',jid,company,jid,null,'example opening',now-60000,null,now,now,1)
+ await record(db,a,j,'review','greenhouse',newMatch,null,'new-source').run()
+ let calls=0
+ const check=async()=>{calls++;return {ready:false}}
+ await dispatch(env,{prepare:check,submit:check})
+ assert.equal(calls,0)
+ assert.equal((await one(db,'SELECT count(*) n FROM dispatches')).n,0)
+ assert.equal((await one(db,'SELECT status FROM applications WHERE id=?','new-source')).status,'review')
+ assert.deepEqual(await one(db,'SELECT * FROM permits WHERE uid=?',a.id),before)
+ // Positive control in this isolated DB only. A fresh explicit snapshot
+ // containing this company reaches preparation for exactly the same job.
+ await exec(db,'UPDATE permits SET companies=? WHERE uid=?',JSON.stringify(supported),a.id)
+ await dispatch(env,{prepare:async()=>{calls++;return {ready:false,fields:[],manual:['Fixture hold']}},submit:assert.fail})
+ assert.equal(calls,1)
+})

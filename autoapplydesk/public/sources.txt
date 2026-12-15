@@ -8,3 +8,8 @@ Additional employer links discovered from SimplifyJobs public position links and
 https://github.com/SimplifyJobs/New-Grad-Positions
 Changes include selection of providers, duplicate removal, display name cleanup, tenant mapping, board size bands and independent live feed checks.
 The directory is a list of sources to check. The number currently refreshed and the employers returning matching US jobs are separate metrics at /api/coverage.
+Additional public listings discovered through job search and checked against employer feeds on 2026-12-15.
+Ashby: evermore, go-augment, primitive-instruments, quo, tapcheck, vinci
+Lever: duetti, enablecomp, gohighlevel
+Greenhouse: koddi
+Board volume measures listed jobs, not employee headcount. Run scripts/audit-sources.mjs with these board keys to recheck.
