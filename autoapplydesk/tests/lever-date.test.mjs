@@ -114,7 +114,7 @@ function server(t){
 const hour=3600000
 const fixture=n=>({...row(n),createdAt:now-n*1000})
 test('Lever history rotates across all unseen openings and never advances posting age',async t=>{
- const {scan,logs,sql}=server(t)
+ const {scan,logs,sql,db}=server(t)
  const rows=Array.from({length:5},(_,i)=>fixture(i+1))
  for(const [i,n] of [2,4,5,5].entries()){
   const stored=await scan(rows,now+i*hour)
@@ -129,6 +129,12 @@ test('Lever history rotates across all unseen openings and never advances postin
  assert.equal(late.filter(j=>j.dated).length,3)
  assert.ok(!late[0].dated&&!late[1].dated)
  assert.equal(logs[4].length,2)
+ const {inventory}=await import('../src/inventory.mjs')
+ assert.equal(sql.prepare('SELECT count(published) n FROM posting_meta').get().n,5)
+ const totals=await inventory(db,now+DAY)
+ assert.equal(totals.dated,3)
+ assert.equal(totals.weekEmployers,1)
+ assert.equal(totals.smallBoardWeekEmployers,1)
 })
 test('A failed page cannot monopolize the budget or create a date',async t=>{
  const {scan,logs}=server(t),rows=[1,2,3,4].map(fixture)

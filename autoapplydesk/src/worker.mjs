@@ -1,3 +1,4 @@
+import {inventory} from './inventory.mjs'
 import {sendTasks,consume,operations,isAdmin,init21} from './tasks.mjs'
 import {readiness,outage} from './health.mjs'
 import {analyze} from './descriptions.mjs'
@@ -78,7 +79,7 @@ async function api(r,env){
   // Only public board totals. No profile, view, or application data.
   await init21(db)
   const cache=globalThis.caches?.default
-  const cacheKey=new Request(u.origin+'/api/coverage?schema=22c')
+  const cacheKey=new Request(u.origin+'/api/coverage?schema=22d')
   const cached=await cache?.match(cacheKey)
   if(cached)return cached
   const metric=async(label,op)=>{
@@ -86,12 +87,7 @@ async function api(r,env){
    catch(e){if(outage(failure(e),now))throw e;throw Object.assign(Error('Live statistics unavailable ('+label+' · '+failure(e)+').'),{status:503})}
   }
   const health=await metric('scheduler',()=>one(db,"SELECT (SELECT v FROM meta WHERE k='tick') tick,(SELECT v FROM meta WHERE k='initial-015') initial,(SELECT v FROM meta WHERE k='boards-count') refreshed,(SELECT v FROM meta WHERE k='boards-at') refreshedAt"))
-  const summary=await metric('inventory',()=>one(db,`SELECT count(*) AS openings,count(distinct j.company) AS employers,
-    count(CASE WHEN m.dated=1 AND m.published>? AND m.published<=? THEN 1 END) AS week,
-    count(CASE WHEN m.dated=1 AND m.published>? AND m.published<=? THEN 1 END) AS day,
-    count(m.published) AS dated,max(j.seen) AS synced
-    FROM jobs j JOIN posting_meta m ON m.id=j.id WHERE j.seen>? AND coalesce(m.published,m.first_seen)>?`,
-    now-7*86400000,now,now-86400000,now,now-86400000,now-30*86400000))
+  const summary=await metric('inventory',()=>inventory(db,now))
   const channels={},formChecks={}
   const ready=new Set(supported)
   for(const [k,name] of Object.entries(sources)){

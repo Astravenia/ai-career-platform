@@ -42,7 +42,7 @@ test('The one-hour cooldown, broad rotation and 18-board ceiling hold over a ful
  }
  assert.equal(seen.size,Object.keys(sources).length)
 })
-test('Database planner respects active revision, grant scope, failure cooldown and scan modes',async t=>{
+async function fixture(t){
  let db
  if(process.env.DESK_COVERAGE_D1==='1'){
   const {getPlatformProxy}=await import('wrangler')
@@ -64,6 +64,10 @@ test('Database planner respects active revision, grant scope, failure cooldown a
  const run=(q,...v)=>db.prepare(q).bind(...v).run()
  const schema=readFileSync('schema.sql','utf8').replace(/--[^\n]*/g,'')
  for(const stmt of schema.split(';'))if(stmt.trim())await run(stmt)
+ return {db,run}
+}
+test('Database planner respects active revision, grant scope, failure cooldown and scan modes',async t=>{
+ const {db,run}=await fixture(t)
  const env={DB:db,TASKS:{}}
  await run("INSERT INTO accounts(id,login_hash,created,revision,current_pdf,enabled) VALUES('u','hash',0,1,'x',1)")
  await run("INSERT INTO permits VALUES('u',1,'x',?,?,?,20)",JSON.stringify(companies),at-1,at+60000)
@@ -117,4 +121,31 @@ test('Standby ranking cannot override exclusions, unseen-first priority or coold
  assert.equal(refillBoards(plan,extra,slots,at)[12],smaller)
  assert.equal(refillBoards(plan,extra,[...slots,stamp('fail-'+smaller,1)],at)[12],extra[0])
  assert.deepEqual(refillBoards(plan,extra,[stamp(plan[12],2),...extra.map(k=>stamp(k,3))],at),plan)
+})
+
+test('Inventory counts unique employers, verified dates and reported sizes on strict boundaries',async t=>{
+ const {inventory}=await import('../src/inventory.mjs')
+ const {db,run}=await fixture(t)
+ const totals=()=>inventory(db,at)
+ assert.deepEqual({...await totals()},{openings:0,employers:0,week:0,day:0,dated:0,synced:null,
+   weekEmployers:0,dayEmployers:0,smallBoardEmployers:0,smallBoardDayEmployers:0,smallBoardWeekEmployers:0})
+ const add=async(k,n,age,valid=1,seen=at)=>{
+  const id=k+':'+n,name=k==='alt'?'a':k
+  await run("INSERT INTO jobs VALUES(?,?,'Test','US','https://example.org',?)",id,name,seen)
+  await run("INSERT INTO posting_meta(id,company,fingerprint,published,first_seen,last_seen,dated) VALUES(?,?,'',?,?,?,?)",id,name,age===null?null:at-age*hour,seen,seen,valid)
+ }
+ await run("INSERT INTO meta VALUES('size:a',1),('size:b',50),('size:c',51),('size:d',0)")
+ await add('a',1,0)
+ await add('alt',1,1)
+ await add('alt',2,2)
+ await add('b',1,24)
+ await add('c',1,3)
+ await add('d',1,168)
+ await add('unknown',1,null,0)
+ await add('lost',1,2,0)
+ await add('old',1,720)
+ await add('expired',1,25,1,at-24*hour)
+ await add('future',1,-1,1,at+1)
+ assert.deepEqual({...await totals()},{openings:8,employers:6,week:5,day:4,dated:6,synced:at,
+  weekEmployers:3,dayEmployers:2,smallBoardEmployers:2,smallBoardDayEmployers:1,smallBoardWeekEmployers:2})
 })

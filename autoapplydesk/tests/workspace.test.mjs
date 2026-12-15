@@ -26,6 +26,10 @@ const client=()=>{let cookie='';return async (route,body,code=200,origin=host)=>
 test('Worker + D1: isolation, background run, stable PDF, replay, sign-out',{skip:!run},async()=>{
  const a=client(),b=client();
  const key=f=>readFileSync(process.env.DESK_FIXTURES+'/local-'+f,'utf8').trim();
+ const publicCounts=await a('coverage')
+ for(const field of ['employers','weekEmployers','dayEmployers','dated','day','week'])assert.equal(publicCounts[field],1)
+ assert.equal(publicCounts.smallBoardEmployers,0)
+ assert.doesNotMatch(JSON.stringify(publicCounts),/stripe|987654|example.org|uid|login_hash/i)
  await a('desk',null,401);
  await a('login',{key:'invalid'},401);
  await a('login',{key:key('key')});await b('login',{key:key('second')});

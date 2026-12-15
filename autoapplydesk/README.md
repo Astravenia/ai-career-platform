@@ -35,6 +35,10 @@ The optional Chromium suite requires a local Chromium executable and Playwright 
     npm install --prefix "$browser_dir" --ignore-scripts --no-save playwright@1.62.1
     NODE_PATH="$browser_dir/node_modules" CHROMIUM_BIN=/usr/bin/chromium node --test tests/refill.chromium.mjs
 
+### Public inventory counts
+
+In /api/coverage, refreshed is a successful board read in the last day, including empty feeds. Employers counts distinct employer labels with indexed openings visible in the last 30 days and seen in the last day. The dated field requires a currently verified publication date, even when the original age is retained for duplicate protection. The dayEmployers and weekEmployers fields count each employer once per rolling window. The smallBoardEmployers, smallBoardDayEmployers and smallBoardWeekEmployers fields restrict these counts to boards with a reported feed size of 1–50. Unknown sizes do not qualify. Feed size measures recruiting volume. It does not establish headcount, applicant fit or form eligibility.
+
 ### Board coverage replay
 
 Run `node scripts/replay-coverage.mjs` for a deterministic offline comparison using the packaged directory and a simulated grant covering every supported company. The first pass assumes successful reads. The second pass simulates an outage at every tenth source. Neither pass measures live vacancies or submissions. Run `DESK_COVERAGE_D1=1 node --test tests/coverage.test.mjs` to verify the planner on a disposable local database.
