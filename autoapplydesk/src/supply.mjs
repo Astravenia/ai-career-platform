@@ -103,9 +103,10 @@ export async function missingWorkdayBoards(db,now,slots){
   AND (j.title LIKE '%analyst%' OR j.title LIKE '%data scien%')
  ) SELECT u.* FROM undated u LEFT JOIN meta a ON a.k='wd-refresh:'||u.board
  LEFT JOIN meta b ON b.k=u.board
- WHERE coalesce(a.v,0)<? AND coalesce(b.v,0)<? ORDER BY
+ LEFT JOIN meta c ON c.k='wd-limit:'||u.board
+ WHERE coalesce(a.v,0)<? AND coalesce(b.v,0)<? AND coalesce(c.v,0)<=? ORDER BY
  (u.title LIKE '%data analyst%') DESC, u.first_seen DESC, u.board`,
- now-DAY,now,now,now-6*hour,now-hour)
+ now-DAY,now,now,now-6*hour,now-hour,now)
  const boards=new Set()
  for(const row of rows){
   if(!target(row)||!Object.hasOwn(sources,row.board)||provider(row.board)!=='workday')continue

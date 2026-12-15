@@ -25,7 +25,7 @@ async function fixture(t){
 }
 
 import {inventory} from '../src/inventory.mjs'
-import {refresh} from '../src/queue.mjs'
+import {refresh,budgetRotation,dueBoards} from '../src/queue.mjs'
 import {storeBoard} from '../src/postings.mjs'
 import {DAY} from '../public/freshness.mjs'
 import {sources,provider,compatibleCompanies,upstreamSlug} from '../public/catalog.mjs'
@@ -78,7 +78,7 @@ test('No synthetic posting day on a failed request, no result on confirmed closu
   let reads=0
   const rows=await fetchBoard('hpe',async(url,o)=>{
    if(o.method==='POST'){
-    if(state==='limited'&&JSON.parse(o.body).searchText==='data')return new Response(null,{status:429})
+    if(state==='limited'&&JSON.parse(o.body).searchText==='analyst')return new Response(null,{status:429})
     return Response.json({total:1,jobPostings:[row]})
    }
    reads++
@@ -163,7 +163,7 @@ test('Unresolved sites never escape on failure, mismatched detail, invalid dates
     :patch?Response.json({jobPostingInfo:{...primary,...patch}}):new Response(null,{status:503}),[],time)
   assert.equal(rows.length,0)
  }
- for(const blocked of ['data','data analyst']){
+ for(const blocked of ['analyst','data analyst']){
   let reads=0
   const rows=await fetchBoard('hpe',async(url,o)=>{
    if(o.method!=='POST'){reads++;return Response.json({jobPostingInfo:primary})}
@@ -299,4 +299,83 @@ test('Workday priority leaves unverified dates empty and unused slots available 
  assert.deepEqual(calls,['R112','R2'])
  assert.equal(rows.length,3)
  assert(rows.every(j=>j.first_published===null))
+})
+
+test('Workday first-search throttle stops the board and preserves the last good snapshot across refresh lanes',async t=>{
+ const db=await fixture(t),hour=3600000
+ await refresh(db,'hpe',workdayResponse(posting),time-2*hour)
+ const seen=async()=>db.prepare("SELECT j.seen,m.dated,m.published FROM jobs j JOIN posting_meta m ON m.id=j.id WHERE j.id=?").bind('hpe:R112').first()
+ const before=await seen()
+ const calls=[]
+ const blocked=async(url,o)=>{
+  calls.push(JSON.parse(o.body).searchText)
+  return new Response(null,{status:429,headers:{'Retry-After':'7200'}})
+ }
+ await assert.rejects(refresh(db,'hpe',blocked,time))
+ assert.deepEqual(calls,['data'])
+ await assert.rejects(refresh(db,'hpe',blocked,time+2*hour-1),/cooldown/)
+ assert.deepEqual(calls,['data'])
+ assert.deepEqual(await seen(),before)
+ assert.equal((await db.prepare("SELECT v FROM meta WHERE k=?").bind('hpe').first()).v,time-2*hour)
+ const empty=async()=>Response.json({total:0,jobPostings:[]})
+ await refresh(db,'target',empty,time+1)
+ await refresh(db,'hpe',empty,time+2*hour)
+ assert.equal((await db.prepare("SELECT v FROM meta WHERE k=?").bind('hpe').first()).v,time+2*hour)
+})
+test('Workday partial throttling honors HTTP dates and leaves spare slots available to other boards',async t=>{
+ const db=await fixture(t),until=time+8*3600000
+ const calls=[]
+ const request=async(url,o)=>{
+  calls.push(JSON.parse(o.body).searchText)
+  return calls.length===1?Response.json({total:40,jobPostings:[row]}):
+   new Response(null,{status:429,headers:{'Retry-After':new Date(until).toUTCString()}})
+ }
+ await refresh(db,'hpe',request,time)
+ assert.deepEqual(calls,['data','analyst'])
+ assert.equal((await db.prepare('SELECT dated FROM posting_meta WHERE id=?').bind('hpe:R112').first()).dated,0)
+ assert.deepEqual(await missingWorkdayBoards(db,time+2*3600000,1),[])
+ assert.deepEqual(await missingWorkdayBoards(db,until,1),['hpe'])
+})
+test('Workday detail throttle stops remaining lookups and malformed delays use a one-hour cooldown',async t=>{
+ const db=await fixture(t)
+ const hits=[row,{...row,externalPath:'/job/Seattle/Role_R2',bulletFields:['R2']}]
+ let reads=0
+ const request=async(url,o)=>{
+  if(o.method==='POST')return Response.json({total:2,jobPostings:hits})
+  reads++
+  return new Response(null,{status:429,headers:{'Retry-After':'not-a-date'}})
+ }
+ await refresh(db,'hpe',request,time)
+ assert.equal(reads,1)
+ await assert.rejects(refresh(db,'hpe',request,time+3599999),/cooldown/)
+ assert.equal(reads,1)
+ await refresh(db,'hpe',request,time+3600000)
+ assert.equal(reads,2)
+})
+test('Ordinary Workday errors still allow a secondary search and an immediate recovery',async t=>{
+ const db=await fixture(t)
+ const request=async(url,o)=>o.method==='POST'&&JSON.parse(o.body).searchText==='data'?
+  new Response(null,{status:503}):workdayResponse(posting)(url,o)
+ await refresh(db,'hpe',request,time)
+ await refresh(db,'hpe',request,time+1)
+ assert.equal((await inventory(db,time+1,true)).byChannel.workday.dated,1)
+})
+test('Workday delayed responses cannot shorten an active cooldown or mark a failed board fresh',async t=>{
+ const db=await fixture(t)
+ let minute=0
+ while(minute<2000&&!budgetRotation(minute).includes('hpe'))minute++
+ const plan=budgetRotation(minute)
+ assert(plan.includes('hpe'))
+ let release,entered
+ const gate=new Promise(resolve=>{release=resolve})
+ const started=new Promise(resolve=>{entered=resolve})
+ const busy=seconds=>new Response(null,{status:429,headers:{'Retry-After':String(seconds)}})
+ const late=refresh(db,'hpe',async()=>{entered();await gate;return busy(1)},time)
+ await started
+ try{await assert.rejects(refresh(db,'hpe',async()=>busy(10800),time+1),/429/)}
+ finally{release()}
+ await assert.rejects(late,/429/)
+ assert.deepEqual(await dueBoards({DB:db},minute,time+10800000),plan.filter(k=>k!=='hpe'))
+ assert.deepEqual(await dueBoards({DB:db},minute,time+10800001),plan)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM meta WHERE k=?').bind('hpe').first()).n,0)
 })

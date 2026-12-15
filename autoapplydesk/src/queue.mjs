@@ -16,9 +16,36 @@ export async function hash(x){
 export const all=async (db,q,...v)=>(await db.prepare(q).bind(...v).all()).results;
 export const one=(db,q,...v)=>db.prepare(q).bind(...v).first();
 export const exec=(db,q,...v)=>db.prepare(q).bind(...v).run();
-export async function refresh(db,board,request=fetch,t=Date.now()){
- const history=provider(board)==='lever'?await leverHistory(db,board,t):[]
- const items=await fetchBoard(board,request,history,t)
+// Retry-After can be a delay in seconds or a GMT date. Use at least
+// the normal one-hour board interval. Never store a raw upstream header.
+function retryUntil(header,now){
+ let delay
+ if(/^\d+$/.test(header))delay=now+Number(header)*1000
+ else if(header?.endsWith(' GMT')){
+  const parsed=Date.parse(header)
+  if(Number.isFinite(parsed)&&new Date(parsed).toUTCString()===header)delay=parsed
+ }
+ return Math.max(now+3600000,Number.isSafeInteger(delay)?delay:0)
+}
+export async function refresh(db,board,request=fetch,stamp){
+ const t=stamp??Date.now(),kind=provider(board)
+ const history=kind==='lever'?await leverHistory(db,board,t):[]
+ let items
+ if(kind==='workday'){
+  const key='wd-limit:'+board
+  if(await one(db,'SELECT 1 FROM meta WHERE k=? AND v>?',key,t))throw Error('Workday cooldown')
+  let until=0
+  const read=async(url,options)=>{
+   const res=await request(url,options)
+   if(res.status===429)until=retryUntil(res.headers?.get?.('Retry-After'),stamp??Date.now())
+   return res
+  }
+  try{items=await fetchBoard(board,read,history,t)}
+  finally{
+   // Even a failed first query must protect the next scheduled scan.
+   if(until)await exec(db,'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=max(v,excluded.v)',key,until)
+  }
+ }else items=await fetchBoard(board,request,history,t)
  return storeBoard(db,board,items,t,items.total)
 }
 export async function matches(db,a,mode="strict"){
@@ -168,6 +195,7 @@ export function refillBoards(planned,standby,stamps,at){
  cold.sort((a,b)=>Number(values.has(a))-Number(values.has(b)))
  const queue=[]
  for(const [i,k] of planned.entries()){
+  if(last('wd-limit:'+k)>at)continue
   const seen=last(k)
   if(i>=12&&cold.length&&seen>at-6*hour&&seen<=at&&last('fail-'+k)<seen){
    queue.push(cold.shift())
@@ -180,7 +208,8 @@ export async function dueBoards(env,minute,at){
  const {planned,standby}=env.HIGH_CAPACITY==='1'?{planned:rotation(minute),standby:[]}:
   env.TASKS?await scheduledPlan(db,minute,at).catch(()=>({planned:planBoards(minute),standby:[]})):
   {planned:budgetRotation(minute),standby:[]}
- const keys=standby.length?[...planned,...standby,...planned.slice(12).concat(standby).map(k=>'fail-'+k)]:planned
+ const keys=standby.length?[...planned,...standby,...planned.slice(12).concat(standby).map(k=>'fail-'+k)]:[...planned]
+ for(const k of planned)if(provider(k)==='workday')keys.push('wd-limit:'+k)
  const stamps=await all(db,"SELECT k,v FROM meta WHERE k IN (SELECT value FROM json_each(?))",JSON.stringify(keys))
  return refillBoards(planned,standby,stamps,at)
 }

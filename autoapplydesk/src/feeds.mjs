@@ -117,15 +117,20 @@ async function workday(board,request,now){
  const queries=['data','analyst','machine learning','software engineer','business intelligence','analytics']
  const minute=Math.floor(now/60000)
  const picked=[queries[0],queries[1+minute%(queries.length-1)]]
- const pages=await Promise.allSettled(picked.map(s=>workdayPage(board,request,s)))
- const good=pages.filter(p=>p.status==='fulfilled')
- if(!good.length)throw Error('Workday unavailable')
+ // Keep the original pair's shared time budget, but stop issuing requests
+ // as soon as this employer throttles the search.
+ const signal=AbortSignal.timeout(12000),results=[]
+ let limited=false
+ for(const query of picked){
+  if(signal.aborted)break
+  try{results.push(await workdayPage(board,request,query,signal))}
+  catch(error){if(error?.message==='Workday 429'){limited=true;break}}
+ }
+ if(!results.length)throw Error(limited?'Workday 429':'Workday unavailable')
  // Broad searches on large tenants can bury every analyst behind page one.
- let limited=pages.some(p=>p.status==='rejected'&&p.reason?.message==='Workday 429')
- const results=good.map(p=>p.value)
- if(good.length===2&&results[0].more&&!results.flat().some(j=>!unresolved(j)&&/\bdata analyst\b/i.test(j.title))){
+ if(results.length===2&&results[0].more&&!results.flat().some(j=>!unresolved(j)&&/\bdata analyst\b/i.test(j.title))){
   try{results.push(await workdayPage(board,request,'data analyst'))}
-  catch(error){limited=error.message==='Workday 429'}
+  catch(error){limited=error?.message==='Workday 429'}
  }
  // Prefer a concrete listing if the same requisition occurs in two queries.
  const unique=new Map()
@@ -148,9 +153,11 @@ async function workday(board,request,now){
   Number(preferred(b))-Number(preferred(a))||rank(a)-rank(b)||
   relativeDays(a.postedOn)-relativeDays(b.postedOn))
  const closed=new Set()
- await Promise.allSettled(candidates.slice(0,2).map(async item=>{
+ const detailSignal=AbortSignal.timeout(7500)
+ const inspect=async item=>{
   const path=item.publicUrl.slice((origin+'/'+site).length)
-  const r=await request(origin+'/wday/cxs/'+tenant+'/'+site+path,{redirect:'manual',signal:AbortSignal.timeout(7500)})
+  const r=await request(origin+'/wday/cxs/'+tenant+'/'+site+path,{redirect:'manual',signal:detailSignal})
+  if(r.status===429){limited=true;return}
   if(!r.ok||r.redirected)return
   const info=(await r.json()).jobPostingInfo
   if(info?.jobReqId===item.id&&info.externalUrl===item.publicUrl&&info.title===item.title&&
@@ -160,16 +167,20 @@ async function workday(board,request,now){
    const name=info.location.trim()
    if(name.length<=200&&locationOK(name)&&!locationCount(name))item.location={name}
   }
- }))
+ }
+ for(const item of candidates.slice(0,2)){
+  if(limited||detailSignal.aborted)break
+  await inspect(item).catch(()=>{})
+ }
  const active=Object.assign(items.filter(j=>!closed.has(j.id)&&!unresolved(j)),{partial:true})
  // Missing rows on a partial page are not closures. Carry only the identities
  // explicitly withdrawn by the matching detail into the board transaction.
  if(closed.size)Object.defineProperty(active,'workdayClosures',{value:items.filter(j=>closed.has(j.id))})
  return active
 }
-async function workdayPage(board,request,searchText){
+async function workdayPage(board,request,searchText,signal=AbortSignal.timeout(12000)){
  const {origin,tenant,site}=workdayRoot(board)
- const res=await request(origin+'/wday/cxs/'+tenant+'/'+site+'/jobs',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({appliedFacets:{},limit:20,offset:0,searchText}),redirect:'manual',signal:AbortSignal.timeout(12000)})
+ const res=await request(origin+'/wday/cxs/'+tenant+'/'+site+'/jobs',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({appliedFacets:{},limit:20,offset:0,searchText}),redirect:'manual',signal})
  if(!res.ok)throw Error('Workday '+res.status)
  const doc=await res.json()
  if(!Array.isArray(doc.jobPostings)||!Number.isInteger(doc.total))throw Error('Incomplete search')
