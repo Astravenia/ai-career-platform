@@ -260,3 +260,43 @@ test('Late, ambiguous and mismatched Workday details cannot retire another listi
   assert.equal((await inventory(db,time+9)).openings,1)
  }
 })
+
+test('Truncated Workday searches spend two checks on recent data targets before unrelated engineers and internships',async t=>{
+ const db=await fixture(t)
+ const job=(id,title,locationsText='Seattle, WA',postedOn=row.postedOn)=>({...row,title,locationsText,postedOn,bulletFields:[id],externalPath:'/job/Seattle/Role_'+id})
+ const broad=[job('R1','Full Stack Engineer'),job('R2','Data Scientist Intern'),job('R3','Principal Data Scientist'),
+  job('R4','Data Scientist','Seattle, WA','Posted 7 Days Ago')]
+ const narrow=[job('R5','Financial Analyst'),job('R6','Junior Business Analyst')]
+ const queries=[],reads=[]
+ await refresh(db,'hpe',async(url,o)=>{
+  if(o.method==='POST'){
+   const q=JSON.parse(o.body).searchText
+   queries.push(q)
+   return Response.json({total:50,jobPostings:q==='data'?broad:narrow})
+  }
+  const hit=[...broad,...narrow].find(j=>url.endsWith(j.externalPath))
+  const id=hit.bulletFields[0]
+  reads.push(id)
+  return Response.json({jobPostingInfo:{...primary,title:hit.title,jobReqId:id,externalUrl:baseURL+hit.externalPath}})
+ },time)
+ assert.deepEqual(queries,['data','analyst','data analyst'])
+ assert.deepEqual(reads,['R6','R5'])
+ const dated=await db.prepare('SELECT id FROM posting_meta WHERE dated=1 ORDER BY id').bind().all()
+ assert.deepEqual(dated.results.map(r=>r.id),['hpe:R5','hpe:R6'])
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM applications').bind().first()).n,0)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM dispatches').bind().first()).n,0)
+})
+test('Workday priority leaves unverified dates empty and unused slots available for other roles',async()=>{
+ const calls=[]
+ const page=[{...row,title:'Software Engineer',bulletFields:['R1'],externalPath:'/job/Seattle/Engineer_R1'},
+  {...row,title:'Data Analyst Intern',bulletFields:['R2'],externalPath:'/job/Seattle/Intern_R2'},row]
+ const rows=await fetchBoard('hpe',async(url,o)=>{
+  if(o.method==='POST')return Response.json({total:page.length,jobPostings:page})
+  const hit=page.find(j=>url.endsWith(j.externalPath))
+  calls.push(hit.bulletFields[0])
+  return new Response(null,{status:503})
+ },[],time)
+ assert.deepEqual(calls,['R112','R2'])
+ assert.equal(rows.length,3)
+ assert(rows.every(j=>j.first_published===null))
+})

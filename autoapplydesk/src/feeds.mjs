@@ -1,3 +1,4 @@
+import {target} from './refresh-target.mjs'
 import {provider,uuidPattern,upstreamSlug} from '../public/catalog.mjs'
 import {DAY,sourceDate} from '../public/freshness.mjs'
 import {dateLeverRows} from './lever-date.mjs'
@@ -134,15 +135,17 @@ async function workday(board,request,now){
  const {origin,tenant,site}=workdayRoot(board)
  const rank=j=>/\b(senior|sr|manager|lead|director|principal|staff)\b/i.test(j.title)?2:
   /\b(data analyst|data scientist|business analyst|operations? analyst|bi analyst)\b/i.test(j.title)?0:1
- // Check known US sites first. Reserve remaining capacity for
- // count-only data roles that could enter discovery after verification.
+ // Keep concrete US sites first. Within each group, prefer recent titles
+ // that trigger a spare refresh. Relative age only orders detail checks.
+ const preferred=j=>target(j)&&relativeDays(j.postedOn)<7
  const candidates=items.filter(j=>{
   const age=relativeDays(j.postedOn)
   if(age===null||age>=8)return false
   const families=jobFamilies(j.title)
   return unresolved(j)?families.some(role=>role!=='Software Engineer'):families.length>0
  })
- candidates.sort((a,b)=>Number(unresolved(a))-Number(unresolved(b))||rank(a)-rank(b)||
+ candidates.sort((a,b)=>Number(unresolved(a))-Number(unresolved(b))||
+  Number(preferred(b))-Number(preferred(a))||rank(a)-rank(b)||
   relativeDays(a.postedOn)-relativeDays(b.postedOn))
  const closed=new Set()
  await Promise.allSettled(candidates.slice(0,2).map(async item=>{

@@ -1,3 +1,5 @@
+import {target} from './refresh-target.mjs'
+export {target}
 import {analystTitle,duties} from '../public/duties.mjs'
 import {compatibleCompanies,sources,smallBoard,provider} from '../public/catalog.mjs'
 import {DAY,eligible} from '../public/freshness.mjs'
@@ -14,13 +16,6 @@ export const tables=[
 ]
 const supported=new Set(compatibleCompanies)
 const hour=3600000
-const seniorOrIntern=/\b(?:vp|svp|evp|avp|vice[ -]president|principal|director|manager|lead|sr|senior|staff|head|chief|distinguished|interns?|internships?|co[ -]?op)\b/i
-const targets=/\b(?:analyst|analytics|machine learning|data scien(?:ce|tist)|applied scientist|ml engineer|business intelligence)\b/i
-// Only the extra public refresh lane uses this filter. All ordinary
-// discovery and recommendation/authorization rules remain unchanged.
-const unrelatedDomain=/\b(?:security operations|cyber[ -]?security|cleaning lab|laboratory)\b/i
-const explicitDataRole=/\b(?:data analyst|data scientist|analytics engineer|ml engineer|machine learning engineer)\b/i
-export const target=j=>targets.test(j.title)&&!seniorOrIntern.test(j.title)&&(!unrelatedDomain.test(j.title)||explicitDataRole.test(j.title))
 // Refresh small and active employers without taking slots away from broad discovery.
 export async function hotBoards(db,now){
  const list=await all(db,"SELECT f.board,f.newest FROM focus22 f LEFT JOIN meta m ON m.k=f.board WHERE f.newest>? AND f.attempted<? AND coalesce(m.v,0)<? ORDER BY f.attempted ASC,f.newest DESC,f.board LIMIT 48",now-7*DAY,now-hour,now-hour)
