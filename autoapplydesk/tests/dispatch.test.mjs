@@ -812,7 +812,7 @@ async function scheduledPanel(database){
  const prepare=async()=>({ready:true,source:{first_published:published},kind:'ashby',url:url+'/application',fields:[]})
  return {...h,prepare}
 }
-test('Late declaration before click leaves a review record and allows exactly one replacement',async context=>{
+async function optionalLocalD1(context){
  let database
  if(process.env.DESK_REFILL_D1==='1'){
   const {getPlatformProxy}=await import('wrangler')
@@ -829,6 +829,10 @@ test('Late declaration before click leaves a review record and allows exactly on
   const schema=readFileSync('schema.sql','utf8').replace(/--[^\n]*/g,'')
   for(const stmt of schema.split(';'))if(stmt.trim())await database.prepare(stmt).run()
  }
+ return database
+}
+test('Late declaration before click leaves a review record and allows exactly one replacement',async context=>{
+ const database=await optionalLocalD1(context)
  const {sendPanel}=await import('../src/ashby-panel.mjs')
  const {totals}=await import('../public/progress.mjs')
  const {db,env,add,get,prepare}=await scheduledPanel(database)
@@ -958,4 +962,43 @@ test('At 19 of 20 the scheduler refills a definite stop, never an ambiguous one'
   assert.deepEqual([r.site,r.email,r.review,r.uncertain,r.held,r.today],stopped?[20,0,1,0,0,20]:[19,0,0,1,1,19])
   assert.deepEqual(await one(db,'SELECT since,expires,limit_n,revision FROM permits'),permit)
  }
+})
+
+test('Analyst I requires an active opt-in, a recent posting and a fresh description at preflight',async context=>{
+ const {db,a,env}=await setup(await optionalLocalD1(context))
+ await activate(env,a,{...rules,analystDuties:true})
+ const active=await one(db,'SELECT * FROM accounts WHERE id=?',a.id)
+ const permit=()=>one(db,'SELECT * FROM permits WHERE uid=?',a.id)
+ const before=await permit()
+ await storeBoard(db,'cloudflare',[
+  fresh(701,{title:'Analyst I - REMOTE',first_published:at(3600000)}),
+  fresh(702,{title:'Junior Analyst',first_published:at(7*DAY)}),
+  fresh(703,{title:'Product Data Analyst',first_published:at(4*3600000)}),
+  fresh(704,{title:'Analyst, Early Career (Full Stack)',first_published:at(9*DAY)})
+ ])
+ assert.deepEqual(await matches(db,active),[])
+ const seen=[]
+ const read=async row=>{seen.push(row.id);return row.id==='cloudflare:701'?realWork:'SQL is not required. You will not analyze data.'}
+ await enrichRecent(db,Date.now(),read)
+ await enrichRecent(db,Date.now(),read)
+ assert.deepEqual(seen,['cloudflare:701','cloudflare:703'])
+ const candidates=await matches(db,active)
+ assert.deepEqual(candidates.map(j=>j.id),['cloudflare:701'])
+ assert.ok(candidates[0].dutyMatch&&candidates[0].timely)
+ const prefs=JSON.parse(active.prefs)
+ const inactive={...active,prefs:JSON.stringify({...prefs,filters:{...prefs.filters,analystDuties:false}})}
+ assert.deepEqual(await matches(db,inactive),[])
+ const excluded={...active,prefs:JSON.stringify({...prefs,filters:{...prefs.filters,excluded:['Cloudflare']}})}
+ assert.deepEqual(await matches(db,excluded),[])
+ await processAccount(db,a.id,'scheduled')
+ let prepared=0,sends=0
+ const options={
+  prepare:async (j,profile)=>{prepared++;return makePlan(j,profile,{...doc,id:701,title:j.title,content:'Schedule visits. You do not analyze data with SQL.'})},
+  submit:async()=>{sends++;return 'submitted'}
+ }
+ await dispatch(env,options)
+ await dispatch(env,options)
+ assert.deepEqual([prepared,sends],[1,0])
+ assert.equal((await one(db,"SELECT COUNT(*) n FROM applications WHERE uid=? AND status='review'",a.id)).n,1)
+ assert.deepEqual(await permit(),before)
 })

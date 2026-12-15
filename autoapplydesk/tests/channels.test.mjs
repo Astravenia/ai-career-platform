@@ -65,3 +65,21 @@ test('Ashby re-reads related analytical responsibilities, never trusts a saved m
  raw.descriptionPlain='Support customers by phone.'
  await assert.rejects(hostedPlan(j,opt,req),/changed/)
 })
+
+for(const kind of ['ashby','lever'])test(kind+' rechecks entry and specialty duties even when the title contains Data Analyst',async()=>{
+ const k=key(kind),ash=kind==='ashby'
+ const url='https://jobs.'+(ash?'ashbyhq.com/':'lever.co/')+upstreamSlug(k)+'/'+id
+ const opt={...p,filters:{analystDuties:true}}
+ for(const title of ['Analyst I - REMOTE','Product Data Analyst','Data Analyst – Product','People Data Analyst']){
+  const raw={id,jobUrl:url,hostedUrl:url,applyUrl:url+(ash?'/application':'/apply'),title,text:title,location:'Seattle',categories:{location:'Seattle'},isListed:true,descriptionPlain:'Use SQL to analyze data and build dashboards.',publishedAt:new Date(Date.now()-60000).toISOString()}
+  const job={job:k+':'+id,company:sources[k],title,location:'Seattle',url,evidence:'SQL + analysis'}
+  const req=async()=>Response.json(ash?{jobs:[raw]}:raw)
+  assert.equal((await hostedPlan(job,opt,req)).ready,true)
+  raw.descriptionPlain+=' Visa sponsorship is not available.'
+  assert.equal((await hostedPlan(job,opt,req)).ready,false)
+  for(const desc of ['Schedule appointments.','You will not build dashboards or analyze data using SQL.','Tableau and SQL.']){
+   raw.descriptionPlain=desc
+   await assert.rejects(hostedPlan(job,opt,req),/changed/)
+  }
+ }
+})
