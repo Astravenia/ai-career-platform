@@ -14,9 +14,13 @@ export const tables=[
 ]
 const supported=new Set(compatibleCompanies)
 const hour=3600000
-const junior=/\b(?:vp|principal|director|manager|lead|sr|senior|staff|head|intern|internship)\b/i
+const seniorOrIntern=/\b(?:vp|svp|evp|avp|vice[ -]president|principal|director|manager|lead|sr|senior|staff|head|chief|distinguished|interns?|internships?|co[ -]?op)\b/i
 const targets=/\b(?:analyst|analytics|machine learning|data scien(?:ce|tist)|applied scientist|ml engineer|business intelligence)\b/i
-export const target=j=>targets.test(j.title)&&!junior.test(j.title)
+// Only the extra public refresh lane uses this filter. All ordinary
+// discovery and recommendation/authorization rules remain unchanged.
+const unrelatedDomain=/\b(?:security operations|cyber[ -]?security|cleaning lab|laboratory)\b/i
+const explicitDataRole=/\b(?:data analyst|data scientist|analytics engineer|ml engineer|machine learning engineer)\b/i
+export const target=j=>targets.test(j.title)&&!seniorOrIntern.test(j.title)&&(!unrelatedDomain.test(j.title)||explicitDataRole.test(j.title))
 // Refresh small and active employers without taking slots away from broad discovery.
 export async function hotBoards(db,now){
  const list=await all(db,"SELECT f.board,f.newest FROM focus22 f LEFT JOIN meta m ON m.k=f.board WHERE f.newest>? AND f.attempted<? AND coalesce(m.v,0)<? ORDER BY f.attempted ASC,f.newest DESC,f.board LIMIT 48",now-7*DAY,now-hour,now-hour)
@@ -28,18 +32,26 @@ export async function hotBoards(db,now){
  return [...seen]
 }
 export async function indexHot(db,now){
- // Rebuild from the recent date index so inactive pages age out automatically.
- const hits=await all(db,"SELECT j.id,j.title,m.published FROM posting_meta m INDEXED BY by_publish22 JOIN jobs j ON j.id=m.id WHERE m.published>? AND m.published<=? AND m.dated=1 AND j.seen>?",now-7*DAY,now,now-DAY)
+ // Reconcile the focus index from a single recent-public-posting snapshot.
+ // Missing, withdrawn, unverified and no-longer-targeted rows cannot keep
+ // an employer in this extra lane for the remainder of the seven days.
+ const hits=await all(db,"SELECT j.id,j.title,m.published FROM posting_meta m INDEXED BY by_publish22 JOIN jobs j ON j.id=m.id WHERE m.published>? AND m.published<=? AND m.dated=1 AND j.seen>? AND j.seen<=?",now-7*DAY,now,now-DAY,now)
  const newest=new Map()
  for(const row of hits){
   const k=row.id.split(':')[0]
   if(target(row)&&supported.has(sources[k]))newest.set(k,Math.max(newest.get(k)||0,row.published))
  }
- const records=[...newest]
- for(let i=0;i<records.length;i+=500)await exec(db,"INSERT INTO focus22(board,newest) SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?) WHERE 1 ON CONFLICT(board) DO UPDATE SET newest=excluded.newest WHERE excluded.newest<>focus22.newest",JSON.stringify(records.slice(i,i+500)))
- await exec(db,'DELETE FROM focus22 WHERE newest<=?',now-7*DAY)
- await exec(db,'DELETE FROM analyst_evidence WHERE checked<?',now-8*DAY)
- await exec(db,"INSERT OR REPLACE INTO meta VALUES('focus22-at',?)",now)
+ const prior=await all(db,'SELECT board FROM focus22')
+ const gone=prior.map(r=>r.board).filter(k=>!newest.has(k))
+ const records=[...newest],batch=[]
+ // A single transaction preserves attempt history, and a slower rebuild
+ // must not overwrite a more recent one.
+ const guard="coalesce((SELECT v FROM meta WHERE k='focus22-at'),0)<=?"
+ for(let i=0;i<records.length;i+=500)batch.push(db.prepare("INSERT INTO focus22(board,newest) SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?) WHERE "+guard+" ON CONFLICT(board) DO UPDATE SET newest=excluded.newest WHERE excluded.newest<>focus22.newest").bind(JSON.stringify(records.slice(i,i+500)),now))
+ for(let i=0;i<gone.length;i+=500)batch.push(db.prepare("DELETE FROM focus22 WHERE board IN (SELECT value FROM json_each(?)) AND "+guard).bind(JSON.stringify(gone.slice(i,i+500)),now))
+ batch.push(db.prepare("DELETE FROM analyst_evidence WHERE checked<? AND "+guard).bind(now-8*DAY,now))
+ batch.push(db.prepare("INSERT INTO meta VALUES('focus22-at',?) ON CONFLICT(k) DO UPDATE SET v=max(v,excluded.v)").bind(now))
+ await db.batch(batch)
 }
 export function publicFacts(j,text){
  const evidence=duties(j.title,text)

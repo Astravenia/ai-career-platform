@@ -1,0 +1,9 @@
+board,provider,bytes,prior,old,next,newRows,lost,oldBoard,nextBoard,skippedBytes
+icapitalnetwork,greenhouse,193556,3,3,1,0,0,1,1,0
+hearst,greenhouse,524390,1,1,0,0,0,1,0,524390
+esri,greenhouse,568506,1,1,1,0,0,1,1,0
+sharkninjaoperatingllc,greenhouse,214532,1,1,1,0,0,1,1,0
+alphasense,greenhouse,103111,1,1,0,0,0,1,0,103111
+reddit,greenhouse,109019,1,1,1,0,0,1,1,0
+coinbase,greenhouse,262390,1,1,1,0,0,1,1,0
+meow,ashby,73128,1,1,1,0,0,1,1,0

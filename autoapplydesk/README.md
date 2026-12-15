@@ -39,6 +39,10 @@ The optional Chromium suite requires a local Chromium executable and Playwright 
 
 In /api/coverage, refreshed is a successful board read in the last day, including empty feeds. Employers counts distinct employer labels with indexed openings visible in the last 30 days and seen in the last day. The dated field requires a currently verified publication date, even when the original age is retained for duplicate protection. The dayEmployers and weekEmployers fields count each employer once per rolling window. The smallBoardEmployers, smallBoardDayEmployers and smallBoardWeekEmployers fields restrict these counts to boards with a reported feed size of 1–50. Unknown sizes do not qualify. Feed size measures recruiting volume. It does not establish headcount, applicant fit or form eligibility.
 
+### Priority refresh reconciliation
+
+The extra public refresh lane prioritizes recent non-senior analytics and machine-learning titles. Explicit senior/vice-president, internship and clearly unrelated domain titles do not keep employers in the priority pool. Explicit data roles in those domains remain candidates. Ordinary discovery and recommendation eligibility are unchanged. Every focus rebuild removes boards whose last qualifying observed role has disappeared, expired, lost its date verification or changed out of the priority family, while preserving the retained boards' attempts and read cooldown. Updates and pruning are transactional and older rebuilds cannot overwrite newer results. Run DESK_FOCUS_D1=1 node --test tests/focus.test.mjs for local D1 coverage.
+
 ### Board coverage replay
 
 Run `node scripts/replay-coverage.mjs` for a deterministic offline comparison using the packaged directory and a simulated grant covering every supported company. The first pass assumes successful reads. The second pass simulates an outage at every tenth source. Neither pass measures live vacancies or submissions. Run `DESK_COVERAGE_D1=1 node --test tests/coverage.test.mjs` to verify the planner on a disposable local database.
