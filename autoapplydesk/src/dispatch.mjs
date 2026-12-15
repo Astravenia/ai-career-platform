@@ -1,3 +1,4 @@
+import {BeforeClick} from './declarations.mjs'
 import {waitingNotice} from '../public/privacy-options.mjs'
 import {liveGate,liveArgs} from './postings.mjs'
 import {identity,sourceDate,DAY,AUTO_DAYS,MAX_DAYS} from '../public/freshness.mjs'
@@ -133,12 +134,16 @@ export async function dispatch(env,{prepare=plan,submit=deliver,owner=null,swept
  const gate="SELECT 1 FROM dispatches d JOIN applications j ON j.id=d.app JOIN accounts a ON a.id=j.uid JOIN mailbox m ON a.id=m.uid WHERE d.app=? AND d.uid=? AND d.stamp=? AND d.stage='filling' AND j.status='filling' AND a.revision=d.rev AND j.pdf=a.current_pdf AND NOT EXISTS (SELECT 1 FROM json_each(a.prefs,'$.filters.excluded') WHERE value=j.company) AND m.state='linked' AND m.email=json_extract(a.prefs,'$.email') AND "+liveGate(mode==='schedule')+(mode==='schedule'?' AND EXISTS('+allowance+')':'')
  const args=()=>[app,uid,now,...liveArgs(mode==='schedule',Date.now()),...(mode==='schedule'?[app,uid,Date.now(),day(Date.now())]:[])]
  const guard=()=>one(db,gate,...args())
- let attempted=false,taskCommit=now
+ let attempted=false,taskCommit=now,started=false
  async function commit(){
+  if(started)return false
+  started=true
   const t=Date.now()
   const r=await db.batch([db.prepare("UPDATE dispatches SET stage='sending',stamp=?,answers=NULL WHERE app=? AND EXISTS("+gate+")").bind(t,app,...args()),
    db.prepare("UPDATE applications SET status='sending',updated=?,detail='Waiting for employer response.' WHERE id=? AND uid=? AND status='filling' AND EXISTS(SELECT 1 FROM dispatches WHERE app=? AND stage='sending' AND stamp=?)").bind(t,app,uid,app,t)])
-  taskCommit=t;attempted=!!(r[0].meta.changes&&r[1].meta.changes);return attempted
+  attempted=!!(r[0].meta.changes&&r[1].meta.changes)
+  if(attempted)taskCommit=t
+  return attempted
  }
  let status='review',detail=''
  try{
@@ -167,12 +172,17 @@ export async function dispatch(env,{prepare=plan,submit=deliver,owner=null,swept
    status='submitted';detail='Employer site displayed a submission confirmation. Waiting for a matching email.'
   }
  }catch(e){
-  if(attempted){status='uncertain';detail='The final click may have been sent. No automatic retries. Check your email or employer portal.'}
+  if(attempted&&!(e instanceof BeforeClick)){status='uncertain';detail='The final click may have been sent. No automatic retries. Check your email or employer portal.'}
   else detail=notes[e.message]||'Could not verify the form before submission. Review directly.'
  }
  const stage=attempted?'sending':'filling',end=Date.now()
- await db.batch([db.prepare('UPDATE applications SET status=?,detail=?,updated=? WHERE uid=? AND id=? AND status=? AND EXISTS (SELECT 1 FROM dispatches WHERE app=? AND stage=? AND rev=?)').bind(status,detail,end,uid,app,stage,app,stage,rev),
- db.prepare("UPDATE dispatches SET stage=?,answers=NULL,stamp=? WHERE app=? AND uid=? AND stage=? AND rev=?").bind(status,attempted?taskCommit:end,app,uid,stage,rev)])
+ // Never finalize a replacement reservation or a swept task. Both writes
+ // must refer to the exact stamp acquired by this worker.
+ const done=await db.batch([
+  db.prepare('UPDATE applications SET status=?,detail=?,updated=? WHERE uid=? AND id=? AND status=? AND EXISTS (SELECT 1 FROM dispatches WHERE app=? AND uid=? AND stage=? AND rev=? AND stamp=?)').bind(status,detail,end,uid,app,stage,app,uid,stage,rev,taskCommit),
+  db.prepare('UPDATE dispatches SET stage=?,answers=NULL,stamp=? WHERE app=? AND uid=? AND stage=? AND rev=? AND stamp=? AND EXISTS(SELECT 1 FROM applications WHERE id=? AND uid=? AND status=? AND updated=?)').bind(status,attempted?taskCommit:end,app,uid,stage,rev,taskCommit,app,uid,status,end)
+ ])
+ if(!done[0].meta.changes||!done[1].meta.changes)return
  if(mode==='schedule'&&status==='review')await exec(db,'UPDATE accounts SET last_run=0 WHERE id=? AND revision=? AND enabled=1',uid,rev)
  return status
 }

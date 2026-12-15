@@ -10,9 +10,12 @@ const p={first:'Alex',last:'Tester',name:'Alex Tester',email:'tester@example.org
 const job={id:'a',job:'cloudflare:123456',company:'Cloudflare',title:'Data Analyst',location:'Seattle',url:'https://job-boards.greenhouse.io/cloudflare/jobs/123456',score:82,pdf:'v'}
 const question=(name,label,type='input_text')=>({fields:[{name,type}],label,required:true})
 const doc={id:123456,title:job.title,location:{name:job.location},questions:[question('first_name','First Name'),question('last_name','Last Name'),question('email','Email'),question('phone','Phone'),question('resume','Resume/CV','input_file')]}
-async function setup(){
+function memoryDB(){
  const d=new DatabaseSync(':memory:');d.exec(readFileSync('schema.sql','utf8'))
  const db={prepare(q){const stmt=d.prepare(q);return {bind(...v){return {run:()=>({meta:stmt.run(...v)}),first:async()=>stmt.get(...v),all:async()=>({results:stmt.all(...v)})}}}},async batch(stmts){d.exec('BEGIN');try{const r=[];for(const s of stmts)r.push(s.run());d.exec('COMMIT');return r}catch(e){d.exec('ROLLBACK');throw e}}}
+ return db
+}
+async function setup(db=memoryDB()){
  const env={DB:db,BROWSER:{},MAIL_KEY:'32'.repeat(32),GOOGLE_ID:'test',BETA_USERS:await hash(p.email)}
  const a={id:'user',prefs:JSON.stringify(p),revision:1,enabled:1,current_pdf:'v'}
  await exec(db,"INSERT INTO accounts(id,login_hash,created,prefs,current_pdf,revision,enabled) VALUES('user','x',0,?,'v',1,1)",a.prefs)
@@ -794,5 +797,165 @@ test('Scheduled Lever dispatch requires the same verified publication date at pr
   assert.equal(checks,1,state)
   assert.equal(starts,state==='same'?1:0,state)
   assert.equal(await get(),state==='same'?'submitted':'review',state)
+ }
+})
+
+async function scheduledPanel(database){
+ const {sources,provider,upstreamSlug}=await import('../public/catalog.mjs')
+ const k=Object.keys(sources).find(k=>provider(k)==='ashby'&&supported.includes(sources[k]))
+ const id='52000000-0000-4000-b000-000000000003',key=k+':'+id
+ const h=await setup(database)
+ await h.allow()
+ const published=at(3600000),url='https://jobs.ashbyhq.com/'+upstreamSlug(k)+'/'+id
+ await storeBoard(h.db,k,[{id,title:job.title,location:{name:job.location},publicUrl:url,first_published:published}])
+ await record(h.db,h.a,{...job,id:key,company:sources[k],url},'review','ashby',newMatch,null,'a').run()
+ const prepare=async()=>({ready:true,source:{first_published:published},kind:'ashby',url:url+'/application',fields:[]})
+ return {...h,prepare}
+}
+test('Late declaration before click leaves a review record and allows exactly one replacement',async context=>{
+ let database
+ if(process.env.DESK_REFILL_D1==='1'){
+  const {getPlatformProxy}=await import('wrangler')
+  const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const dir=mkdtempSync(join(tmpdir(),'refill-'))
+  context.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const configPath=join(dir,'wrangler.json')
+  writeFileSync(configPath,JSON.stringify({name:'refill-fixture',compatibility_date:'2026-01-01',d1_databases:[{binding:'DB',database_name:'fixture',database_id:'fixture'}]}))
+  const proxy=await getPlatformProxy({configPath,persist:false})
+  context.after(()=>proxy.dispose())
+  database=proxy.env.DB
+  const schema=readFileSync('schema.sql','utf8').replace(/--[^\n]*/g,'')
+  for(const stmt of schema.split(';'))if(stmt.trim())await database.prepare(stmt).run()
+ }
+ const {sendPanel}=await import('../src/ashby-panel.mjs')
+ const {totals}=await import('../public/progress.mjs')
+ const {db,env,add,get,prepare}=await scheduledPanel(database)
+ let reserved=false,clicks=0,replacements=0
+ const page={evaluate:async(fn,arg)=>{
+  if(!arg)return reserved?'I certify these answers':'Apply'
+  if(arg.phase==='send')clicks++
+  return ({fill:'typed',attach:'attached'})[arg.phase]||'ok'
+ }}
+ const submit=async(env,f,title,bytes,guard,commit)=>sendPanel(page,f,title,bytes,guard,async()=>reserved=await commit(),()=>true)
+ await dispatch(env,{prepare,submit})
+ assert.equal(reserved,true)
+ assert.equal(clicks,0)
+ await add('b','cloudflare:123457')
+ const replacement=async(env,f,title,bytes,guard,commit)=>{
+  assert.equal(title,job.title+' b')
+  assert.ok(await commit())
+  replacements++
+  return 'submitted'
+ }
+ const run=()=>dispatch(env,{prepare:async()=>makePlan(job,p,doc),submit:replacement})
+ await Promise.all([run(),run()])
+ await run()
+ assert.deepEqual([await get(),await get('b'),replacements],['review','submitted',1])
+ const rows=(await db.prepare('SELECT status,channel,detail,stage,mode,stamp AS dispatchAt FROM applications JOIN dispatches ON id=app WHERE applications.uid=? ORDER BY id').bind('user').all()).results
+ assert.match(rows[0].detail,/declaration/)
+ const t=totals(rows,rows[1].dispatchAt)
+ assert.deepEqual([t.review,t.held,t.uncertain,t.site,t.email,t.today],[1,0,0,1,0,1])
+})
+
+test('A matching error string, unreadable page or lost response cannot release the reservation',async()=>{
+ for(const reason of ['declaration','layout','timeout','verification','unverified']){
+  const {env,db,add,prepare,get}=await scheduledPanel()
+  let calls=0
+  const submit=async(env,f,title,bytes,guard,commit)=>{
+   calls++
+   assert.ok(await commit())
+   throw Object.assign(Error(reason),{name:'BeforeClick'})
+  }
+  await dispatch(env,{prepare,submit})
+  await add('b','cloudflare:123457')
+  await dispatch(env,{prepare,submit})
+  assert.equal(calls,1)
+  assert.equal(await get(),'uncertain')
+  assert.equal((await one(db,'SELECT stage FROM dispatches WHERE app=?','a')).stage,'uncertain')
+  assert.equal(await get('b'),'review')
+ }
+})
+test('A definite stop cannot overwrite a newer reservation or a swept dispatch',async()=>{
+ const {checkPage}=await import('../src/declarations.mjs')
+ for(const state of ['sending','uncertain']){
+  const {env,db,prepare,get}=await scheduledPanel()
+  const submit=async(env,f,title,bytes,guard,commit)=>{
+   assert.ok(await commit())
+   await exec(db,'UPDATE dispatches SET stamp=stamp+1,stage=? WHERE app=?',state,'a')
+   await exec(db,'UPDATE applications SET status=? WHERE id=?',state,'a')
+   await checkPage({evaluate:async()=>'I certify these answers'},[],true,true)
+  }
+  assert.equal(await dispatch(env,{prepare,submit}),undefined)
+  assert.equal((await one(db,'SELECT stage FROM dispatches WHERE app=?','a')).stage,state)
+  assert.equal(await get(),state)
+ }
+})
+test('Permission expiry during fill prevents reservation without stranding a filling row',async()=>{
+ const {db,env,get,prepare}=await scheduledPanel()
+ let committed
+ const submit=async(env,f,title,bytes,guard,commit)=>{
+  await exec(db,'UPDATE permits SET expires=? WHERE uid=?',Date.now()-1,'user')
+  committed=await commit()
+  throw Error('paused')
+ }
+ await dispatch(env,{prepare,submit})
+ assert.equal(committed,false)
+ assert.equal(await get(),'review')
+ assert.equal((await one(db,'SELECT stage FROM dispatches WHERE app=?','a')).stage,'review')
+})
+test('Repeated commit calls cannot undo the first reservation after an ambiguous click',async()=>{
+ const {env,get,prepare}=await scheduledPanel()
+ const flags=[]
+ const submit=async(env,f,title,bytes,guard,commit)=>{
+  flags.push(await commit(),await commit())
+  throw Error('unknown')
+ }
+ await dispatch(env,{prepare,submit})
+ assert.deepEqual(flags,[true,false])
+ assert.equal(await get(),'uncertain')
+})
+test('At 19 of 20 the scheduler refills a definite stop, never an ambiguous one',async context=>{
+ const {checkPage}=await import('../src/declarations.mjs')
+ const {runTurn}=await import('../src/dispatch.mjs')
+ const {totals}=await import('../public/progress.mjs')
+ let now=Math.floor(Date.now()/DAY)*DAY+4*3600000
+ context.mock.method(Date,'now',()=>now)
+ for(const late of ['declaration','lost']){
+  const {env,db,a}=await setup()
+  await activate(env,a,{...rules,limit:20})
+  const permit=await one(db,'SELECT since,expires,limit_n,revision FROM permits')
+  const jobs=Array.from({length:22},(_,i)=>fresh(7000+i,{first_published:at(1000*(i+1))}))
+  await storeBoard(db,'cloudflare',jobs)
+  const seen=new Set(),clicked=[]
+  const run=(env,options)=>dispatch(env,{...options,
+   prepare:async()=>({ready:true}),
+   submit:async(e,f,title,bytes,guard,commit)=>{
+    if(!await commit())throw Error('paused')
+    seen.add(title)
+    if(seen.size===20&&late==='declaration')await checkPage({evaluate:async()=>'I certify these answers'},[],false,true)
+    clicked.push(title)
+    if(seen.size===20&&late==='lost')throw Error('declaration')
+    return 'submitted'
+   }
+  })
+  const tick=async()=>{now+=60000;await runTurn(env,a.id,run,now)}
+  await processAccount(db,a.id,'scheduled')
+  for(let i=0;i<20;i++)await tick()
+  const stopped=late==='declaration'
+  assert.equal(clicked.length,stopped?19:20)
+  assert.equal((await one(db,'SELECT last_run FROM accounts')).last_run===0,stopped)
+  for(let i=0;i<3;i++){
+   await processAccount(db,a.id,'scheduled')
+   await tick()
+  }
+  assert.equal(clicked.length,20)
+  assert.equal(new Set(clicked).size,20)
+  assert.equal(seen.size,stopped?21:20)
+  const rows=(await db.prepare('SELECT status,stage,mode,stamp AS dispatchAt,channel FROM applications JOIN dispatches ON app=id WHERE applications.uid=?').bind(a.id).all()).results
+  const r=totals(rows,now)
+  assert.deepEqual([r.site,r.email,r.review,r.uncertain,r.held,r.today],stopped?[20,0,1,0,0,20]:[19,0,0,1,1,19])
+  assert.deepEqual(await one(db,'SELECT since,expires,limit_n,revision FROM permits'),permit)
  }
 })

@@ -2,7 +2,7 @@ import {sendPanel} from './ashby-panel.mjs'
 import {provider,upstreamSlug,sources,validJobKey,compatibleCompanies} from '../public/catalog.mjs'
 import {verifyLeverDate} from './lever-date.mjs'
 import {normalizeFeed} from './feeds.mjs'
-import {hasDeclaration,checkPage} from './declarations.mjs'
+import {BeforeClick,hasDeclaration,checkPage} from './declarations.mjs'
 import {duties} from '../public/duties.mjs'
 import {rank} from '../public/match.mjs'
 
@@ -81,7 +81,7 @@ export async function sendHosted(page,plan,title,bytes,guard,commit,safe){
  const values=Object.fromEntries(plan.fields.map(f=>[f.name,f.value]))
  const inspect=async phase=>{
   if(!safe()||(phase!=='send'&&!await guard()))throw Error('paused')
-  await checkPage(page)
+  await checkPage(page,[],false,phase==='send')
   const ok=await page.evaluate(({title,values,phase,size,data})=>{
    const norm=s=>String(s||'').toLowerCase().replace(/[\s*]+/g,' ').trim()
    if(![...document.querySelectorAll('h1,h2')].some(e=>norm(e.innerText)===norm(title)))return false
@@ -132,7 +132,8 @@ export async function sendHosted(page,plan,title,bytes,guard,commit,safe){
    if(phase==='send')button.click()
    return true
   },{title,values,phase,size:bytes.byteLength,data:phase==='fill'?Buffer.from(bytes).toString('base64'):null})
-  if(!ok)throw Error('layout')
+  if(phase==='send'&&ok===false)throw new BeforeClick('layout')
+  if(ok!==true)throw Error('layout')
  }
  await inspect('fill')
  await new Promise(r=>setTimeout(r,2400))

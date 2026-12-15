@@ -21,6 +21,20 @@ Use a disposable prefix to run the DOM fixtures without changing the production 
     npm install --prefix "$fixture_dir" --ignore-scripts --no-save jsdom@26.1.0
     NODE_PATH="$fixture_dir/node_modules" node --test tests/ashby-panel.dom.mjs
 
+### Final checks and scheduled replacements
+
+If the final page check positively identifies a stop before the submit click, the job stays in review and the scheduler can consider a different eligible job. A lost browser response after reservation still occupies a slot and cannot be retried automatically. A review record does not imply that the résumé was never attached. Site confirmation and email receipts are counted separately.
+
+For a second run of the replacement case against a disposable local D1 database, use the installed Wrangler dependency. The test creates a temporary configuration without production bindings.
+
+    DESK_REFILL_D1=1 node --test --test-name-pattern='Late declaration' tests/dispatch.test.mjs
+
+The optional Chromium suite requires a local Chromium executable and Playwright in a separate directory. It intercepts navigation, blocks external network access, and uses a synthetic applicant. Set CHROMIUM_BIN to the executable on your machine.
+
+    browser_dir=$(mktemp -d)
+    npm install --prefix "$browser_dir" --ignore-scripts --no-save playwright@1.62.1
+    NODE_PATH="$browser_dir/node_modules" CHROMIUM_BIN=/usr/bin/chromium node --test tests/refill.chromium.mjs
+
 ## Deploy your own instance
 
 1. Review src/google.mjs and src/worker.mjs. Replace the canonical app and preview hosts with domains you control. Review links and operator contacts in public/index.html, public/desk.mjs, public/privacy.html, the remaining public files and host-specific tests. Use your own brand and privacy notice.

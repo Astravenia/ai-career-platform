@@ -1,4 +1,4 @@
-import {checkPage} from './declarations.mjs'
+import {BeforeClick,checkPage} from './declarations.mjs'
 
 // These functions run in the browser. Accept only the active application
 // panel for this exact job. No fallback to positional or unlabeled controls.
@@ -91,11 +91,13 @@ export async function sendPanel(page,plan,title,bytes,guard,commit,safe){
  let verifiedText
  const inspect=async(phase,want)=>{
   if(!safe()||(phase!=='send'&&!await guard()))throw Error('paused')
-  const text=await checkPage(page,[],true)
+  const text=await checkPage(page,[],true,phase==='send')
   if(phase==='verify')verifiedText=text
-  if(phase==='send'&&text!==verifiedText)throw Error('changed')
+  if(phase==='send'&&text!==verifiedText)throw new BeforeClick('changed')
   if(!safe())throw Error('paused')
   const result=await page.evaluate(inspectPanel,{phase,url:plan.url,title,values,size:bytes.byteLength,digest,data:phase==='attach'?Buffer.from(bytes).toString('base64'):null})
+  // These are explicit returns from inspectPanel before submit.click().
+  if(phase==='send'&&['changed','verification','declaration','unverified','ashbyQuestion','layout','ashbyProfile'].includes(result))throw new BeforeClick(result)
   if(result!==want)throw Error(result||'layout')
  }
  await inspect('fill','typed')
