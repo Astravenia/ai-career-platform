@@ -2,7 +2,7 @@ import {privacyOptions,processingPolicies} from './privacy-options.mjs'
 import {annual,yn,noticeRules,kbra} from './answers.mjs'
 import {suggest,coverLetter} from './assistant.mjs'
 import {readResume,showDraft,printDraft} from './tailor.mjs'
-import {report,weeklyCSV,listingNote,reason} from './report.mjs'
+import {reviewSummary,report,weeklyCSV,listingNote,reason} from './report.mjs'
 import {totals,onHold,recordState} from './progress.mjs'
 import {provider} from './catalog.mjs'
 import {searchJobs} from './discovery.mjs'
@@ -736,10 +736,14 @@ async function reviewForm(j){
  const f=data.files.find(f=>f.id===j.pdf),m=data.mailbox
  const blocked=[...form.manual]
  if(data.managed)blocked.push('Draft only. The candidate must authorize submissions after handoff.');else if(!m||m.email!==data.profile.email||m.state!=='linked')blocked.push('Connect matching Gmail in Settings before submitting.')
+ const counts=reviewSummary(form.fields,!!f)
+ const summary='<p class="mini">Known fields · '+counts.prepared+' prepared · '+counts.missing+' missing from profile · '+counts.review+' to review</p>'
+ for(const x of form.fields){
+  if(x.source==='profile'&&x.required&&(!x.value||x.name==='resume'&&!f))blocked.push(x.name==='resume'?'Check the linked resume.':'Add '+x.label+' in Settings.')
+ }
  const fields=form.fields.map(x=>{
   const title=esc(x.label)
   const policyLink=x.policyLink?'<p><a class="textlink" target="_blank" rel="noopener noreferrer" href="'+esc(x.policyLink)+'">View employer policy ↗</a></p>':''
-  if(x.source==='profile'&&!x.value&&x.required)blocked.push('Add '+x.label+' in Settings.')
   if(x.source==='profile')return policyLink+'<div class="answer"><span>'+title+'</span><b>'+esc((x.name==='resume'?f?.filename:x.value)||'Missing')+'</b></div>'
   if(blocked.length)return '<div class="answer"><span>'+title+'</span><b>Complete on employer site</b></div>'
   if(x.notice)return '<p>'+noticeLinks(x.notice)+'</p><label class="ticks"><input type="checkbox" required name="'+esc(x.name)+'" value="Acknowledge/Confirm">'+title+'</label>'
@@ -749,7 +753,7 @@ async function reviewForm(j){
   const options=x.options.map(v=>'<option>'+esc(v)+'</option>').join('')
   return policyLink+'<label>'+title+hint+(options?'<select name="'+esc(x.name)+'" required><option value="">Choose an answer</option>'+options+'</select>':'<textarea rows="3" required maxlength="2500" name="'+esc(x.name)+'"></textarea>')+'</label>'
  }).join('')
- modal.innerHTML='<div class="row"><strong>'+esc(j.company)+'</strong>'+btn('Close ×','close','textlink')+'</div><h2>'+esc(j.title)+'</h2><p>'+esc(j.location)+'</p>'+(form.kind?'<p>Final form checks run on the employer site. Extra questions and verification return to review.</p>':'')+(form.fields.some(x=>x.source==='answer')?'<p>'+btn('Save recurring answers in Settings','answers','textlink',form.board)+' · Saving pauses automatic applications.</p>':'')+'<form id="review">'+fields+'<p class="error" id="notice">'+esc(blocked.join(' '))+'</p>'+(blocked.length?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(j.url)+'">Open employer site ↗</a>':'<label class="ticks"><input type="checkbox" required>I confirm these answers and authorize one real application to '+esc(j.company)+' for this job using the PDF shown above.</label><button class="btn primary">Queue application</button>')+'</form>'
+ modal.innerHTML='<div class="row"><strong>'+esc(j.company)+'</strong>'+btn('Close ×','close','textlink')+'</div><h2>'+esc(j.title)+'</h2><p>'+esc(j.location)+'</p>'+(form.kind?'<p>Final form checks run on the employer site. Extra questions and verification return to review.</p>':'')+(form.fields.some(x=>x.source==='answer')?'<p>'+btn('Save recurring answers in Settings','answers','textlink',form.board)+' · Saving pauses automatic applications.</p>':'')+summary+'<form id="review">'+fields+'<p class="error" id="notice">'+esc(blocked.join(' '))+'</p>'+(blocked.length?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(j.url)+'">Open employer site ↗</a>':'<label class="ticks"><input type="checkbox" required>I confirm these answers and authorize one real application to '+esc(j.company)+' for this job using the PDF shown above.</label><button class="btn primary">Queue application</button>')+'</form>'
  if(!modal.open)modal.showModal()
  $('review').onsubmit=async e=>{e.preventDefault();if(!blocked.length)await confirmRequest(e,'queue',{id:j.id,revision:data.revision,signature:form.signature,answers:Object.fromEntries(new FormData(e.target)),accept:true})}
 }
