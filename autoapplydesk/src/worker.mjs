@@ -99,7 +99,7 @@ async function api(r,env){
   const prefix='supply22:'+Math.floor(now/86400000)+':'
   const activity=await all(db,"SELECT k,v FROM meta WHERE k IN (?,?,?,'supply22-run')",prefix+'refreshed',prefix+'checked',prefix+'positive')
   const supply=Object.fromEntries(activity.map(row=>[row.k==='supply22-run'?'at':row.k.slice(prefix.length),row.v]))
-  const response=json({supply,version:'0.22.1+4',boards:Object.keys(sources).length,channels,formChecks,compatible:supported.length,...summary,...health},200,{'Cache-Control':'public, max-age=180'})
+  const response=json({supply,version:'0.22.1+5',boards:Object.keys(sources).length,channels,formChecks,compatible:supported.length,...summary,...health},200,{'Cache-Control':'public, max-age=180'})
   if(cache)await cache.put(cacheKey,response.clone()).catch(()=>{})
   return response
  }

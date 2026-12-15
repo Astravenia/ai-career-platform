@@ -1,10 +1,12 @@
-# AutoApplyDesk 0.22.1+4
+# AutoApplyDesk 0.22.1+5
 
 Free, self-hostable job search and application tracker. No subscription, checkout or billing credentials. Infrastructure and external service charges depend on the host. Visit /demo without signing in. The demo uses sample data and does not connect to private APIs. Registration can be configured separately. This source archive defaults to invitations for self-hosting.
 
 ## Fresh data jobs
 
 Open Fresh data jobs from Overview or Jobs. The search covers analyst, data science, data engineering and ML roles across connected boards, including employer-site applications and previously viewed openings. Skips and application history still apply. Auto-apply, a mailbox and a resume are optional for browsing. Workday and SmartRecruiters link directly to the employer. Clicking a link never creates a submission record.
+
+When an entry-level query has no exact results, Fresh data jobs separately labels related jobs without a level in the title. Check experience requirements on the listing. All other search filters still apply. This never changes any profile or application decision.
 
 Workday checks at most two recent detail pages per board refresh, with one extra targeted search if the broad first page is truncated and lacks data analysts. A listed and open US requisition must match its URL, ID, title, relative posting day and calendar date. For age limits the earliest possible midnight is used. Today and yesterday use calendar dates, with UTC dates for timestamps. Newly found undated openings are listed separately. The original posting time can remain unknown. Every five minutes up to three free slots within the existing six-board refresh can revisit undated Workday analyst and data science listings. Each board has a six-hour cooldown in this supplementary pass.
 

@@ -5,7 +5,7 @@ import {readResume,showDraft,printDraft} from './tailor.mjs'
 import {reviewSummary,report,weeklyCSV,listingNote,reason} from './report.mjs'
 import {totals,onHold,recordState} from './progress.mjs'
 import {provider} from './catalog.mjs'
-import {searchJobs,recentDataJobs,dateMatches} from './discovery.mjs'
+import {searchJobs,recentDataJobs,dateMatches,freshResults} from './discovery.mjs'
 import {sources,dataTrack} from './match.mjs'
 import {dateLabel,eligible,calendarDate,workdayListing} from './freshness.mjs'
 import {policy,permitted,maxAuto,companyNames,supported} from './policy.mjs';
@@ -368,15 +368,18 @@ function jobs(){
 }
 function showResults(){
  const pool=jobScope==='fresh-list'?recentPool():historyMode?data.previous||[]:jobScope==='all-list'?data.recs:data.recs.filter(j=>!j.explore)
- const rows=searchJobs(pool,{...filters,order:filters.order||(historyMode?'viewed':'')})
+ const {matches,alternatives}=jobScope==='fresh-list'?freshResults(pool,filters):
+  {matches:searchJobs(pool,{...filters,order:filters.order||(historyMode?'viewed':'')}),alternatives:[]}
+ const rows=alternatives.length?alternatives:matches
  const displayed=rows.slice(0,pageSize)
  const companies=new Set(rows.map(j=>j.company))
- $('job-summary').textContent=rows.length+' openings at '+companies.size+' companies · '+displayed.length+' shown · '+rows.filter(j=>j.evidence).length+' with analyst duties in the description'
+ const note=alternatives.length?'No explicit entry-level titles. Related roles with level unspecified in the title · check experience requirements. ':''
+ $('job-summary').textContent=note+rows.length+' openings at '+companies.size+' companies · '+displayed.length+' shown · '+rows.filter(j=>j.evidence).length+' with analyst duties in the description'
  let blank=empty('No matches with these filters','Try another title or location.','clear-search','Clear filters')
  if(jobScope==='new-list'&&(!data.profile||!data.current))blank=empty('Finish setting up','Upload a PDF and save your preferences to see jobs.',data.current?'Settings':'Resumes',data.current?'Edit preferences':'Upload resume')
  else if(jobScope==='new-list')blank=empty('No new matches here','Browse other roles and locations with your current filters.','all-list','Search all openings')
  else if(!pool.length)blank=historyMode?empty('Nothing viewed yet','Openings you view will appear here.'):empty('No unseen jobs','Check roles you’ve viewed or saved.','seen-list','Previously viewed')
- $('job-results').innerHTML=displayed.map(j=>item(j,true)).join('')||blank
+ $('job-results').innerHTML=displayed.map(j=>item(alternatives.length?{...j,reason:'Level unspecified in title · '+(j.reason||'Review requirements')}:j,true)).join('')||blank
  $('job-next').innerHTML=rows.length>pageSize?btn('Show '+Math.min(24,rows.length-pageSize)+' more','more-jobs','btn'):''
  observeJobs()
 }
