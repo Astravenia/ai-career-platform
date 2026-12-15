@@ -148,7 +148,7 @@ async function workday(board,request,now){
  await Promise.allSettled(candidates.slice(0,2).map(async item=>{
   const path=item.publicUrl.slice((origin+'/'+site).length)
   const r=await request(origin+'/wday/cxs/'+tenant+'/'+site+path,{redirect:'manual',signal:AbortSignal.timeout(7500)})
-  if(!r.ok)return
+  if(!r.ok||r.redirected)return
   const info=(await r.json()).jobPostingInfo
   if(info?.jobReqId===item.id&&info.externalUrl===item.publicUrl&&info.title===item.title&&
     (info.canApply===false||info.posted===false))closed.add(item.id)
@@ -158,7 +158,11 @@ async function workday(board,request,now){
    if(name.length<=200&&locationOK(name)&&!locationCount(name))item.location={name}
   }
  }))
- return Object.assign(items.filter(j=>!closed.has(j.id)&&!unresolved(j)),{partial:true})
+ const active=Object.assign(items.filter(j=>!closed.has(j.id)&&!unresolved(j)),{partial:true})
+ // Missing rows on a partial page are not closures. Carry only the identities
+ // explicitly withdrawn by the matching detail into the board transaction.
+ if(closed.size)Object.defineProperty(active,'workdayClosures',{value:items.filter(j=>closed.has(j.id))})
+ return active
 }
 async function workdayPage(board,request,searchText){
  const {origin,tenant,site}=workdayRoot(board)

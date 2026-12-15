@@ -215,3 +215,48 @@ test('A count alone cannot displace dated US listings even when it has a stronge
  assert.deepEqual(ids,['R11','R12'])
  assert.deepEqual(rows.filter(j=>j.first_published).map(j=>j.id),ids)
 })
+
+function workdayResponse(detail,listing=row){
+ return async (url,o)=>o.method==='POST'
+  ?Response.json({total:1,jobPostings:[listing]})
+  :detail===null?new Response(null,{status:503}):Response.json({jobPostingInfo:detail})
+}
+test('Confirmed Workday closures leave discovery and inventory without erasing skips or other partial results',async t=>{
+ const db=await fixture(t)
+ const browse=async now=>(await recommendations(db,{id:'reader',prefs:null,current_pdf:null},[],now,'all')).map(j=>j.id).sort()
+ await storeBoard(db,'hpe',[{...item,id:'R113',title:'Data Engineer',location:{name:'Seattle, WA'},publicUrl:baseURL+'/job/Seattle/Engineer_R113'}],time-1)
+ await refresh(db,'hpe',workdayResponse(posting),time)
+ await db.prepare('INSERT INTO accounts(id,login_hash,created) VALUES(?,?,?)').bind('other','other',time).run()
+ await db.prepare('INSERT INTO recommendation_views VALUES(?,?,?,?)').bind('other','hpe:R112',time,1).run()
+ assert.deepEqual(await browse(time),['hpe:R112','hpe:R113'])
+ assert.equal((await inventory(db,time)).week,1)
+ await refresh(db,'hpe',workdayResponse({...posting,canApply:false}),time+1)
+ assert.deepEqual(await browse(time+1),['hpe:R113'])
+ assert.equal((await inventory(db,time+1)).week,0)
+ await refresh(db,'hpe',workdayResponse(posting),time+2)
+ assert.deepEqual(await browse(time+2),['hpe:R112','hpe:R113'])
+ assert.equal((await db.prepare('SELECT first_seen FROM posting_meta WHERE id=?').bind('hpe:R112').first()).first_seen,time)
+ const skipped=await recommendations(db,{id:'other',prefs:null,current_pdf:null},[],time+2,'all')
+ assert.deepEqual(skipped.map(j=>j.id),['hpe:R113'])
+ await refresh(db,'hpe',workdayResponse({...posting,posted:false},multiple),time+3)
+ assert.deepEqual(await browse(time+3),['hpe:R113'])
+})
+test('Late, ambiguous and mismatched Workday details cannot retire another listing',async t=>{
+ const db=await fixture(t)
+ const closed={...posting,posted:false}
+ await refresh(db,'hpe',workdayResponse(posting),time)
+ for(const detail of [null,{...closed,title:'Other'},{...closed,jobReqId:'R999'},{...closed,externalUrl:baseURL}]){
+  await refresh(db,'hpe',workdayResponse(detail),time+1)
+  assert.equal((await inventory(db,time+1)).openings,1)
+ }
+ await refresh(db,'hpe',workdayResponse(posting),time+5)
+ await refresh(db,'hpe',workdayResponse(closed),time+4)
+ assert.equal((await inventory(db,time+5)).week,1)
+ await storeBoard(db,'hpe',Object.assign([],{partial:true}),time+8)
+ await refresh(db,'hpe',workdayResponse(closed),time+7)
+ assert.equal((await inventory(db,time+8)).week,1)
+ for(const patch of [{title:'Another Analyst'},{externalPath:'/job/Other/Analyst_R112'}]){
+  await refresh(db,'hpe',workdayResponse({...closed,title:patch.title||row.title,externalUrl:baseURL+(patch.externalPath||row.externalPath)},{...row,...patch}),time+9)
+  assert.equal((await inventory(db,time+9)).openings,1)
+ }
+})

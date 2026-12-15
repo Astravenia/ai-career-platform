@@ -2,7 +2,7 @@ import {saveLeverHistory} from './lever-date.mjs'
 import {DAY,MAX_DAYS,AUTO_DAYS,byFreshness,eligible,visible,sameOpening,signature,identity,sourceDate} from '../public/freshness.mjs'
 import {boardJobs,sources,rank} from '../public/match.mjs'
 
-import {smallBoard} from '../public/catalog.mjs'
+import {smallBoard,provider} from '../public/catalog.mjs'
 import {jobFamilies} from '../public/discovery.mjs'
 
 export function enrich(board,items,now){
@@ -34,6 +34,14 @@ export async function storeBoard(db,board,items,now=Date.now(),total=null){
  if(!items.partial)batch.push(db.prepare('DELETE FROM jobs WHERE company=? AND (seen<? OR (seen=? AND id NOT IN (SELECT value FROM json_each(?))))').bind(sources[board],now,now,JSON.stringify(rows.map(j=>j.id))))
  batch.push(db.prepare('INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=max(meta.v,excluded.v)').bind(board,now))
  if(items.partial)batch.push(db.prepare("DELETE FROM jobs WHERE company=? AND seen<?").bind(sources[board],now-DAY))
+ // Only retire the exact public listing. Keep posting_meta and per-user
+ // history so reopening cannot reset age, skips or application deduplication.
+ if(items.partial&&items.workdayClosures&&provider(board)==='workday'){
+  for(const j of items.workdayClosures){
+   batch.push(db.prepare('DELETE FROM jobs WHERE id=? AND company=? AND title=? AND url=? AND seen<=? AND (SELECT v FROM meta WHERE k=?)=?')
+    .bind(board+':'+j.id,sources[board],j.title,j.publicUrl,now,board,now))
+  }
+ }
  if(Number.isSafeInteger(total)){
   batch.push(db.prepare('INSERT INTO meta(k,v) SELECT ?,? WHERE (SELECT v FROM meta WHERE k=?)=? ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE v<>excluded.v').bind('size:'+board,total,board,now))
  }
