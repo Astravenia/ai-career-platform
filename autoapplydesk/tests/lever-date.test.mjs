@@ -174,3 +174,27 @@ test('Late snapshots and incomplete Lever pages cannot replace newer evidence',a
  await assert.rejects(refresh(db,k,async()=>Response.json([b,b]),now+2*hour),/Incomplete/)
  assert.deepEqual((await leverHistory(db,k,now+2*hour)).map(x=>x.id),[b.id])
 })
+
+test('Lever accepts an escaped ampersand only for the same title and rejects expired or malformed closing dates',()=>{
+ const read=(until,t='Data & Analytics')=>publicationFromHTML(markup(u,'2026-12-14',{title:'Data &amp; Analytics',validThrough:until}),u,t,now)
+ assert.ok(read('2026-12-20'))
+ assert.ok(read('2026-12-15T08:00:01Z'))
+ for(const end of ['2026-12-15T08:00:00Z','2026-12-15','2026-12-10','2027-02-29','invalid',123])assert.equal(read(end),null)
+ assert.equal(read('2026-12-20','Data Analytics'),null)
+})
+
+import {rank} from '../public/match.mjs'
+test('A fresh posting with a title-only tenure requirement remains visible but cannot auto-submit for graduates',async()=>{
+ const p={first:'Test',last:'Applicant',phone:'5550100',email:'test@example.org',roles:['Data Scientist'],level:'graduate',work:'yes',sponsor:'no'}
+ const title='Data Scientist (3-5 years experience) - Marketing Analytics'
+ const job={job:k+':'+first.id,company:sources[k],title,location:'Seattle · United States',url:u}
+ const run=(text,prefs=p)=>hostedPlan({...job,title:text},prefs,async()=>Response.json({...first,text,publishedAt:new Date(Date.now()-10000).toISOString()}))
+ assert.equal(rank(job,p).caution,'Experience requirement')
+ assert.equal((await run(title)).ready,false)
+ assert.equal((await run(title,{...p,level:'experienced'})).ready,true)
+ for(const label of ['0–3 years experience','1 to 3 yrs of experience','3 years experience preferred','up to 3 years experience']){
+  const name='Data Scientist ('+label+')'
+  assert.equal(rank({...job,title:name},p).caution,'')
+  assert.equal((await run(name)).ready,true)
+ }
+})

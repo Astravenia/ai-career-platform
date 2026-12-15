@@ -13,13 +13,24 @@ export function leverURL(board,row){
  return url
 }
 
+// Lever can encode ampersands in the structured title. Decode that single
+// entity only, after validating the employer URL and the posting identity.
+const titleMatches=(a,b)=>a.trim()===b.trim()||a.trim().replace(/&amp;/g,'&')===b.trim()
 export function publicationFromHTML(html,url,title,now){
  const meta=[...html.matchAll(/<meta\s+property="og:url"\s+content="([^"]+)"\s*\/?>/gi)]
  const scripts=[...html.matchAll(/<script\s+type="application\/ld\+json"\s*>([\s\S]*?)<\/script>/gi)]
  if(meta.length!==1||meta[0][1]!==url||scripts.length!==1||!html.includes('href="'+url+'/apply"'))return null
  let doc
  try{doc=JSON.parse(scripts[0][1])}catch{return null}
- if(doc?.['@type']!=='JobPosting'||!/^https?:\/\/schema\.org\/?$/.test(doc['@context'])||typeof doc.title!=='string'||doc.title.trim()!==title.trim()||doc.url!=null&&doc.url!==url)return null
+ if(doc?.['@type']!=='JobPosting'||!/^https?:\/\/schema\.org\/?$/.test(doc['@context'])||typeof doc.title!=='string'||!titleMatches(doc.title,title)||doc.url!=null&&doc.url!==url)return null
+ // If the employer supplies an end date, fail closed on an expired or
+ // ambiguous cutoff. Date-only values use the earliest possible midnight.
+ if(doc.validThrough!=null){
+  const end=doc.validThrough
+  if(typeof end!=='string')return null
+  const limit=sourceDate(/^\d{4}-\d\d-\d\d$/.test(end)?end+'T00:00:00+14:00':end,Number.MAX_SAFE_INTEGER)
+  if(!limit||limit<=now)return null
+ }
  const day=doc.datePosted
  if(typeof day!=='string')return null
  if(!/^\d{4}-\d\d-\d\d$/.test(day))return sourceDate(day,now)?day:null

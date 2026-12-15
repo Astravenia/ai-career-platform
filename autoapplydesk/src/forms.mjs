@@ -112,7 +112,7 @@ export async function plan(job,p,extras={}){
  const rule=Object.hasOwn(noticeRules,board)&&noticeRules[board]
  const version=rule&&doc.questions?.some(q=>clean(q.label).replace(/\s*\*$/,'')===rule.prompt)?await noticeVersion(board):''
  const result=makePlan(job,p,doc,extras,version)
- result.manual=[...new Set([...result.manual,...constraints(p,doc.content)])]
+ result.manual=[...new Set([...result.manual,...constraints(p,doc.content,doc.title)])]
  if(!doc.absolute_url||!doc.content)result.manual.push('Open the employer site to verify the posting.')
  if(result.manual.length)result.ready=false
  const signature=await hash(JSON.stringify([job.id,job.pdf,doc.title,doc.location.name,doc.content,doc.questions,doc.data_compliance,doc.location_questions,...(version?[version]:[])]))

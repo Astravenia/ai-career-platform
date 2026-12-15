@@ -4,7 +4,7 @@ import {verifyLeverDate} from './lever-date.mjs'
 import {normalizeFeed} from './feeds.mjs'
 import {BeforeClick,hasDeclaration,checkPage} from './declarations.mjs'
 import {duties} from '../public/duties.mjs'
-import {rank} from '../public/match.mjs'
+import {rank,graduateTenure} from '../public/match.mjs'
 
 const cleanPosting=s=>String(s||'').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/<[^>]*>/g,' ').replace(/&(?:amp;)?nbsp;|\s+/g,' ').trim()
 // Mask only the tenure directly tied to an optional qualifier. Preserve offsets
@@ -35,9 +35,10 @@ export function checks(p,content){
  if(visaText!==text)issues.push('Check the export license condition separately from work visa sponsorship.')
  return issues
 }
-export function constraints(p,content){
+export function constraints(p,content,title=''){
  const text=cleanPosting(content)
  const issues=checks(p,content)
+ if(p.level==='graduate'&&graduateTenure(title))issues.push('The title specifies prior experience. Check the minimum before applying.')
  if(hasDeclaration(content))issues.push('Review a declaration in the posting on the employer site.')
  if(p.work!=='yes'||!['yes','no'].includes(p.sponsor))issues.push('Verify work authorization and sponsorship in Settings.')
  if(/(?:no|prohibit(?:s|ed)?|do not (?:use|permit)) (?:the use of )?(?:automated (?:tools|applications|submissions)|bots|ai (?:tools|assistance))|(?:automation|automated applications|ai tools) (?:are |is )?(?:not allowed|prohibited)|(?:active|security) clearance|(?:US|U\.S\.) citizenship required/i.test(text))issues.push('Check the employer’s restrictions directly.')
@@ -58,7 +59,7 @@ export async function hostedPlan(job,p,request=fetch){
  if(!ash&&!doc.first_published)doc.first_published=await verifyLeverDate(board,raw,request)
  const description=ash?raw.descriptionPlain:[raw.descriptionPlain,...(raw.lists||[]).map(x=>x.content),raw.additionalPlain].join(' ')
  if(!rank({...job,evidence:duties(job.title,description)},p,[]))throw Error('changed')
- const manual=constraints(p,description)
+ const manual=constraints(p,description,job.title)
  if(!description?.trim())manual.push('Check the full description on the employer site.')
  const fields=[['name','Name',[p.first,p.last].filter(Boolean).join(' ')],['email','Email',p.email],['phone','Phone',p.phone],['resume','Resume','resume.pdf']].map(([name,label,value])=>({name,label,value,source:'profile',required:true}))
  for(const [key,name,label] of [['first','first','First name'],['last','last','Last name'],['linkedin','linkedin','LinkedIn URL'],['github','github','GitHub URL'],['portfolio','portfolio','Portfolio URL'],['employer','employer','Most recent employer'],['home','home','Current location']]){
