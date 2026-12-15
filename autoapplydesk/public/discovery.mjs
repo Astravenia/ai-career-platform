@@ -87,3 +87,16 @@ export function searchJobs(rows,filters={},now=Date.now()){
  if(filters.order==='fit')return results.sort((a,b)=>b.score-a.score||byFreshness(a,b,now))
  return diverse(results.sort((a,b)=>byFreshness(a,b,now)),now)
 }
+
+// Only for the empty state of Fresh data jobs. Never use this list for
+// eligibility or for the profile recommendation counts.
+export function freshResults(pool,filters={},now=Date.now()){
+ const matches=searchJobs(pool,filters,now)
+ const query=plain(filters.query)
+ const entry=/^entry level\b/
+ if(matches.length||filters.level&&filters.level!=='entry'||filters.level!=='entry'&&!entry.test(query))return {matches,alternatives:[]}
+ const related={...filters,level:'other',query:query.replace(entry,'').trim()}
+ const alternatives=searchJobs(pool,related,now).filter(j=>
+  !j.caution&&!/\b(?:expert|experienced|executive|mid[ -]?level|staff|iii|iv|ii|v|[2-9]|[0-9]+\+?\s*(?:years?|yrs?))\b/i.test(j.title))
+ return {matches,alternatives}
+}

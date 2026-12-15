@@ -114,3 +114,25 @@ test('Spare checks never require auto-apply, skip seniors and respect the board 
  assert.deepEqual(await missingWorkdayBoards(db,time+7*3600000,1),['hpe'])
  assert.deepEqual(await missingWorkdayBoards(db,time+DAY,1),[])
 })
+
+import {freshResults} from '../public/discovery.mjs'
+test('Unspecified level alternatives keep time, geography, safeguards and application state separate',()=>{
+ const query='entry-level data analyst posted in the past 24 hours'
+ const role={id:'r',title:'Data Analyst',company:'Acme',location:'Seattle, WA',dated:1,published:time-9000,seen:time,score:20}
+ const variants=[{published:time-DAY},{published:null,dated:0},{location:'Chicago, IL'},{caution:'Experience requirement'},
+  ...['Senior Data Analyst','Data Analyst II','Expert Data Analyst','Data Analyst Intern','Data Analyst 5+ years','Developer'].map(title=>({title}))]
+ const pool=[role,...variants.map((v,i)=>({...role,...v,id:'v'+i}))]
+ const input={query,location:'WA',days:'7'}
+ const before=JSON.stringify(pool)
+ assert.deepEqual(freshResults(pool,input,time),{matches:[],alternatives:[role]})
+ assert.equal(JSON.stringify(pool),before)
+ for(const extra of [{duties:true},{remote:true},{focus:true},{level:'senior'},{days:'found'},{role:'Data Scientist'}])
+  assert.deepEqual(freshResults(pool,{...input,...extra},time).alternatives,[])
+ assert.deepEqual(freshResults([role],{level:'entry',query:'data analyst'},time).alternatives,[role])
+})
+test('A matching junior title takes precedence and other empty searches never broaden',()=>{
+ const item={title:'Data Analyst',company:'Example',published:time-1000,dated:1}
+ const jr={...item,title:'Junior Data Analyst'}
+ assert.deepEqual(freshResults([item,jr],{query:'entry level data analyst'},time),{matches:[jr],alternatives:[]})
+ assert.deepEqual(freshResults([item],{query:'business engineer'},time),{matches:[],alternatives:[]})
+})
