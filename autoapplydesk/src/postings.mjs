@@ -1,3 +1,4 @@
+import {saveLeverHistory} from './lever-date.mjs'
 import {DAY,MAX_DAYS,AUTO_DAYS,byFreshness,eligible,visible,sameOpening,signature,identity,sourceDate} from '../public/freshness.mjs'
 import {boardJobs,sources,rank} from '../public/match.mjs'
 
@@ -36,6 +37,8 @@ export async function storeBoard(db,board,items,now=Date.now(),total=null){
  if(Number.isSafeInteger(total)){
   batch.push(db.prepare('INSERT INTO meta(k,v) SELECT ?,? WHERE (SELECT v FROM meta WHERE k=?)=? ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE v<>excluded.v').bind('size:'+board,total,board,now))
  }
+ const history=saveLeverHistory(db,board,items,now)
+ if(history)batch.push(history)
  await db.batch(batch)
  return rows.length
 }

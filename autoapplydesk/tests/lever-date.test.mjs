@@ -72,3 +72,99 @@ test('Hosted preflight rechecks the exact Lever page, cannot reuse a vanished da
  assert.ok(sourceDate((await run(markup(u,day))).source.first_published))
  assert.equal((await run('<html>closed</html>')).source.first_published,null)
 })
+
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+import {refresh} from '../src/queue.mjs'
+import {leverHistory} from '../src/lever-date.mjs'
+import {storeBoard} from '../src/postings.mjs'
+
+function server(t){
+ const sql=new DatabaseSync(':memory:')
+ t.after(()=>sql.close())
+ sql.exec(readFileSync('schema.sql','utf8'))
+ const db={
+  prepare(q){
+   const st=sql.prepare(q)
+   return {bind(...params){return {first:async()=>st.get(...params),run:()=>st.run(...params)}}}
+  },
+  async batch(stmts){
+   sql.exec('BEGIN')
+   try{for(const st of stmts)st.run();sql.exec('COMMIT')}
+   catch(error){sql.exec('ROLLBACK');throw error}
+  }
+ }
+ const data=()=>sql.prepare('SELECT j.id,m.dated,m.published FROM jobs j JOIN posting_meta m ON j.id=m.id ORDER BY j.id').all()
+ const logs=[]
+ async function scan(rows,when,fail=[]){
+  const calls=[]
+  const request=async url=>{
+   if(url.startsWith('https://api.lever.co/'))return Response.json(rows)
+   const match=rows.find(r=>r.hostedUrl===url)
+   calls.push(match.id)
+   if(fail.includes(match.id))return new Response(null,{status:503})
+   return html(markup(url,'2026-12-14',{title:match.text}))
+  }
+  await refresh(db,k,request,when)
+  logs.push(calls)
+  return data()
+ }
+ return {db,scan,logs,sql,data}
+}
+const hour=3600000
+const fixture=n=>({...row(n),createdAt:now-n*1000})
+test('Lever history rotates across all unseen openings and never advances posting age',async t=>{
+ const {scan,logs,sql}=server(t)
+ const rows=Array.from({length:5},(_,i)=>fixture(i+1))
+ for(const [i,n] of [2,4,5,5].entries()){
+  const stored=await scan(rows,now+i*hour)
+  assert.equal(stored.filter(x=>x.dated).length,n)
+  assert.ok(stored.filter(x=>x.dated).every(x=>x.published===Date.parse('2026-12-13T10:00:00Z')))
+ }
+ assert.deepEqual(logs.map(x=>x.length),[2,2,1,0])
+ assert.equal(new Set(logs.flat()).size,5)
+ const cache=sql.prepare("SELECT detail FROM diagnostics WHERE kind='lever-dates'").get()
+ for(const hit of JSON.parse(cache.detail))assert.deepEqual(Object.keys(hit).sort(),['checked','date','id','loc','title','url'])
+ const late=await scan(rows,now+DAY,rows.map(x=>x.id))
+ assert.equal(late.filter(j=>j.dated).length,3)
+ assert.ok(!late[0].dated&&!late[1].dated)
+ assert.equal(logs[4].length,2)
+})
+test('A failed page cannot monopolize the budget or create a date',async t=>{
+ const {scan,logs}=server(t),rows=[1,2,3,4].map(fixture)
+ await scan(rows,now,[rows[0].id,rows[1].id])
+ const second=await scan(rows,now+hour)
+ assert.deepEqual(logs[1],rows.slice(2).map(x=>x.id))
+ assert.equal(second.filter(j=>j.dated).length,2)
+ const third=await scan(rows,now+hour+1)
+ assert.equal(third.filter(j=>j.dated).length,4)
+ assert.equal((await scan(rows,now+2*hour)).length,4)
+ assert.equal(logs[3].length,0)
+})
+test('Withdrawal, title or location change and corrupt metadata all force verification',async t=>{
+ const {scan,logs,sql}=server(t)
+ const r=fixture(1)
+ await scan([r],now)
+ await scan([r],now+1)
+ const changed={...r,text:'Software Engineer'}
+ await scan([changed],now+2)
+ const moved={...changed,categories:{location:'Boston'}}
+ await scan([moved],now+3)
+ await scan([],now+4)
+ await scan([moved],now+5)
+ sql.exec("UPDATE diagnostics SET detail='not-json' WHERE kind='lever-dates'")
+ const failed=await scan([moved],now+6,[r.id])
+ assert.deepEqual(logs.map(x=>x.length),[1,0,1,1,0,1,1])
+ assert.equal(failed[0].dated,0)
+})
+test('Late snapshots and incomplete Lever pages cannot replace newer evidence',async t=>{
+ const {db,scan,data}=server(t)
+ const a=fixture(1),b=fixture(2)
+ const late=await fetchBoard(k,async url=>url===a.hostedUrl?html(markup(url,'2026-12-14')):Response.json([a]),[],now)
+ await scan([b],now+hour)
+ await storeBoard(db,k,late,now,late.total)
+ assert.deepEqual((await leverHistory(db,k,now+hour)).map(x=>x.id),[b.id])
+ assert.deepEqual(data().map(x=>x.id),[k+':'+b.id])
+ await assert.rejects(refresh(db,k,async()=>Response.json([b,b]),now+2*hour),/Incomplete/)
+ assert.deepEqual((await leverHistory(db,k,now+2*hour)).map(x=>x.id),[b.id])
+})

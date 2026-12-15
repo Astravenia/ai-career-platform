@@ -1,5 +1,7 @@
 import {provider,upstreamSlug,uuidPattern} from '../public/catalog.mjs'
-import {sourceDate} from '../public/freshness.mjs'
+import {boardJobs} from '../public/match.mjs'
+import {analystTitle} from '../public/duties.mjs'
+import {sourceDate,DAY,AUTO_DAYS} from '../public/freshness.mjs'
 
 // A public Lever list may supply only createdAt. It can order a limited
 // look-up budget, but it cannot prove when an opening was advertised.
@@ -45,4 +47,65 @@ export async function verifyLeverDate(board,row,request,now=Date.now()){
   }
   return publicationFromHTML(html+decoder.decode(),url,row.text,now)
  }catch{return null}
+}
+
+// Keep public lookup history with the same complete board snapshot. A
+// disappeared vacancy, changed identity or different snapshot invalidates it.
+const cacheKey=board=>'lever-dates:'+board
+const maxEntries=128
+export async function leverHistory(db,board,now){
+ const stored=await db.prepare("SELECT d.detail FROM diagnostics d JOIN meta m ON m.k=? AND m.v=d.stamp WHERE d.id=? AND d.kind='lever-dates' AND d.stamp<=? AND d.stamp>?")
+  .bind(board,cacheKey(board),now,now-7*DAY).first()
+ if(!stored)return []
+ try{
+  const rows=JSON.parse(stored.detail)
+  return Array.isArray(rows)&&rows.length<=maxEntries?rows:[]
+ }catch{return []}
+}
+export function saveLeverHistory(db,board,items,now){
+ if(!items.leverHistory||items.partial||provider(board)!=='lever')return null
+ return db.prepare("INSERT INTO diagnostics(id,kind,stamp,detail) SELECT ?,'lever-dates',?,? WHERE (SELECT v FROM meta WHERE k=?)=? ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,detail=excluded.detail WHERE excluded.stamp>=diagnostics.stamp")
+  .bind(cacheKey(board),now,JSON.stringify(items.leverHistory),board,now)
+}
+
+export async function dateLeverRows(board,items,raw,request,history,now){
+ const byId=new Map(raw.map(r=>[r.id,r]))
+ const relevant=new Set(boardJobs(board,items).map(r=>r.id))
+ const old=new Map(history.filter(x=>x&&typeof x.id==='string').map(x=>[x.id,x]))
+ const keep=[],due=[]
+ for(const j of items){
+  if(j.first_published||!relevant.has(board+':'+j.id))continue
+  const row=byId.get(j.id),url=leverURL(board,row)
+  if(!url||url!==j.publicUrl)continue
+  const key={id:j.id,title:j.title,loc:j.location.name,url}
+  const last=old.get(j.id)
+  const same=last&&last.title===key.title&&last.loc===key.loc&&last.url===url&&
+   Number.isSafeInteger(last.checked)&&last.checked<=now&&last.checked>now-7*DAY
+  const checked=same?last.checked:0
+  const valid=same&&sourceDate(last.date,checked)
+  if(valid&&checked>now-DAY){
+   j.first_published=last.date
+   keep.push(last)
+   continue
+  }
+  // A transient failure gets a short cooldown but cannot grant eligibility.
+  if(same&&!valid&&checked>now-3600000){keep.push(last);continue}
+  const hint=Number.isSafeInteger(row.createdAt)&&row.createdAt>0&&row.createdAt<=now?row.createdAt:0
+  const junior=!/\b(?:sr|senior|staff|manager|director|principal|lead)\b/i.test(j.title)
+  const data=analystTitle(j.title)||/\b(?:data analyst|data scientist|business analyst|machine learning engineer)\b/i.test(j.title)
+  const priority=4*Number(hint>now-AUTO_DAYS*DAY)+2*Number(junior)+Number(data)
+  due.push({j,key,row,checked,priority,hint})
+ }
+ // New candidates first. Rotate expired results and failed attempts by age
+ // instead of allowing a high-ranked broken page to use every slot.
+ due.sort((a,b)=>a.checked-b.checked||b.priority-a.priority||b.hint-a.hint||a.j.id.localeCompare(b.j.id))
+ const updates=await Promise.all(due.slice(0,2).map(async ({j,key,row})=>{
+  j.first_published=await verifyLeverDate(board,row,request,now)
+  return {...key,checked:now,date:j.first_published}
+ }))
+ // Preserve the last attempt for ordering only. Expired evidence is never
+ // copied onto unvisited jobs, even if an older date is retained in storage.
+ for(const x of due.slice(2))if(x.checked)keep.push({...x.key,checked:x.checked,date:null})
+ const next=[...updates,...keep.sort((a,b)=>b.checked-a.checked)].filter(x=>x.title.length<=180&&x.loc.length<=200&&x.url.length<=250).slice(0,maxEntries)
+ if(next.length||history.length)Object.defineProperty(items,'leverHistory',{value:next})
 }
