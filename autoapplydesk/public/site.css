@@ -39,6 +39,10 @@ dialog{max-height:88dvh;overflow-y:auto}dialog form{display:grid;gap:14px;margin
 .auto>.row{flex-direction:row;flex-wrap:wrap;align-items:center}
 }
 
+.opportunities .actions,.opportunities .row,.discovery .entry .actions{flex-wrap:wrap;gap:12px}
+.opportunities .entry>div:first-child{min-width:0;overflow-wrap:anywhere}
+.opportunities .posted{margin-top:4px}
+@media(max-width:680px){.opportunities .entry,.discovery .entry{align-items:flex-start;flex-direction:column;gap:10px}.opportunities .row{align-items:flex-start}.opportunities .entry .actions,.discovery .entry .actions{justify-content:flex-start}}
 .job-tabs{margin-top:18px;gap:8px}.job-tabs .btn{padding:7px 13px}
 .entry .posted{color:#12694d;font-weight:500}.entry .company>div{min-width:0;overflow-wrap:anywhere}
 .discovery{min-width:0}

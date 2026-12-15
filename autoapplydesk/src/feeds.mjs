@@ -1,4 +1,5 @@
 import {provider,uuidPattern,upstreamSlug} from '../public/catalog.mjs'
+import {DAY,sourceDate} from '../public/freshness.mjs'
 import {dateLeverRows} from './lever-date.mjs'
 import {locationOK} from '../public/match.mjs'
 
@@ -50,7 +51,7 @@ export async function fetchBoard(board,request=fetch,history=[],now=Date.now()){
     if(!res.ok) throw Error('HTTP '+res.status)
     return res.json()
   }
-  if(kind==='workday')return workday(board,request)
+  if(kind==='workday')return workday(board,request,now)
   if(kind==='smartrecruiters')return smart(board,read)
   if(kind==='lever'){
     const rows=[], seen=new Set()
@@ -84,14 +85,59 @@ export function workdayRoot(board){
  const [cluster,site]=info.split('/')
  return {origin:'https://'+tenant+'.'+cluster+'.myworkdayjobs.com',tenant,site}
 }
-async function workday(board,request){
+// A Workday calendar day is usable only when the live requisition and
+// search results agree. Never convert the crawl time into a posting date.
+function relativeDays(label){
+ const hit=/^Posted (Today|Yesterday|[1-9]\d? Days? Ago)$/i.exec(label||'')
+ if(!hit)return null
+ return /^today/i.test(hit[1])?0:/^yesterday/i.test(hit[1])?1:parseInt(hit[1],10)
+}
+export function workdayDay(item,detail,now){
+ const day=detail?.startDate,age=relativeDays(item.postedOn)
+ if(age===null||age>=30||detail?.posted!==true||detail.canApply!==true||
+    detail.jobReqId!==item.id||detail.title!==item.title||detail.externalUrl!==item.publicUrl||
+    detail.country?.descriptor!=='United States of America'||relativeDays(detail.postedOn)!==age||
+    typeof day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(day))return null
+ const midnight=day+'T00:00:00+14:00'
+ if(!sourceDate(midnight,now)||day>new Date(now).toISOString().slice(0,10))return null
+ // Allow time zone differences only when this relative day is possible.
+ const diff=now-Date.parse(day+'T00:00:00Z')-age*DAY
+ if(diff < -14*3600000 || diff>=DAY+12*3600000)return null
+ if(detail.endDate!=null&&(!/^\d{4}-\d\d-\d\d$/.test(detail.endDate)||
+   !(sourceDate(detail.endDate+'T00:00:00+14:00',Number.MAX_SAFE_INTEGER)>now)))return null
+ return midnight
+}
+async function workday(board,request,now){
  const queries=['data','analyst','machine learning','software engineer','business intelligence','analytics']
- const minute=Math.floor(Date.now()/60000)
+ const minute=Math.floor(now/60000)
  const picked=[queries[0],queries[1+minute%(queries.length-1)]]
  const pages=await Promise.allSettled(picked.map(s=>workdayPage(board,request,s)))
  const good=pages.filter(p=>p.status==='fulfilled')
  if(!good.length)throw Error('Workday unavailable')
- return Object.assign([...new Map(good.flatMap(p=>p.value).map(x=>[x.id,x])).values()],{partial:true})
+ // Broad searches on large tenants can bury every analyst behind page one.
+ const results=good.map(p=>p.value)
+ if(good.length===2&&results[0].more&&!results.flat().some(j=>/\bdata analyst\b/i.test(j.title))){
+  try{results.push(await workdayPage(board,request,'data analyst'))}catch(error){if(error.message==='Workday 429')return Object.assign([...new Map(results.flat().map(j=>[j.id,j])).values()],{partial:true})}
+ }
+ const items=[...new Map(results.flat().map(j=>[j.id,j])).values()]
+ const {origin,tenant,site}=workdayRoot(board)
+ const rank=j=>/\b(senior|sr|manager|lead|director|principal|staff)\b/i.test(j.title)?2:
+  /\b(data analyst|data scientist|business analyst|operations? analyst|bi analyst)\b/i.test(j.title)?0:1
+ const candidates=items.filter(j=>relativeDays(j.postedOn)!=null&&relativeDays(j.postedOn)<8&&
+  /analyst|analytics|data scien|engineer|business intelligence/i.test(j.title))
+ candidates.sort((a,b)=>rank(a)-rank(b)||relativeDays(a.postedOn)-relativeDays(b.postedOn))
+ if(pages.some(p=>p.status==='rejected'&&p.reason?.message==='Workday 429'))return Object.assign(items,{partial:true})
+ const closed=new Set()
+ await Promise.allSettled(candidates.slice(0,2).map(async item=>{
+  const path=item.publicUrl.slice((origin+'/'+site).length)
+  const r=await request(origin+'/wday/cxs/'+tenant+'/'+site+path,{redirect:'manual',signal:AbortSignal.timeout(7500)})
+  if(!r.ok)return
+  const info=(await r.json()).jobPostingInfo
+  if(info?.jobReqId===item.id&&info.externalUrl===item.publicUrl&&info.title===item.title&&
+    (info.canApply===false||info.posted===false))closed.add(item.id)
+  item.first_published=workdayDay(item,info,now)
+ }))
+ return Object.assign(items.filter(j=>!closed.has(j.id)),{partial:true})
 }
 async function workdayPage(board,request,searchText){
  const {origin,tenant,site}=workdayRoot(board)
@@ -102,12 +148,12 @@ async function workdayPage(board,request,searchText){
  const items=[],ids=new Set()
  for(const j of doc.jobPostings){
   const path=j.externalPath||'',id=j.bulletFields?.[0]||path.split('_').pop(),name=j.locationsText||''
-  if(!/^\/job\/[\w.%,+()~-]+\/[\w.%,+()~-]+$/.test(path)||/\.\.|%2f|%5c/i.test(path)||!/^[\w-]{1,100}$/.test(id)||ids.has(id)||!j.title||!locationOK(name))continue
+  if(!/^\/job\/[\w.%,+()~-]+\/[\w.%,+()~-]+$/.test(path)||/\.\.|%2f|%5c|%25/i.test(path)||!/^[\w-]{1,100}$/.test(id)||ids.has(id)||!j.title||!locationOK(name))continue
   if(/Posted 30\+ Days Ago/i.test(j.postedOn||''))continue
   ids.add(id)
-  items.push({id,title:j.title,location:{name},publicUrl:origin+'/'+site+path,first_published:null,requisition_id:id})
+  items.push({id,title:j.title,location:{name},postedOn:j.postedOn,publicUrl:origin+'/'+site+path,first_published:null,requisition_id:id})
  }
- return Object.assign(items,{partial:true})
+ return Object.assign(items,{partial:true,more:doc.total>doc.jobPostings.length})
 }
 async function smart(board,read){
  const slug=upstreamSlug(board),rows=[],seen=new Set()

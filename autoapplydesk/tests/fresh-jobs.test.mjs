@@ -1,0 +1,116 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {readFileSync} from 'node:fs'
+async function fixture(t){
+ if(process.env.DESK_BUSINESS_D1==='1'){
+  const {getPlatformProxy}=await import('wrangler')
+  const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const dir=mkdtempSync(join(tmpdir(),'focus-'))
+  const configPath=join(dir,'wrangler.json')
+  writeFileSync(configPath,JSON.stringify({name:'business-fixture',compatibility_date:'2026-01-01',d1_databases:[{binding:'DB',database_name:'fixture',database_id:'fixture'}]}))
+  const proxy=await getPlatformProxy({configPath,persist:false})
+  t.after(async()=>{await proxy.dispose();rmSync(dir,{recursive:true,force:true})})
+  const schema=readFileSync('schema.sql','utf8').replace(/--[^\n]*/g,'')
+  for(const stmt of schema.split(';'))if(stmt.trim())await proxy.env.DB.prepare(stmt).run()
+  return proxy.env.DB
+ }
+ const d=new DatabaseSync(':memory:')
+ d.exec(readFileSync('schema.sql','utf8'))
+ t.after(()=>d.close())
+ return {prepare:q=>{const s=d.prepare(q);return {bind:(...v)=>({run:()=>s.run(...v),first:()=>s.get(...v),all:async()=>({results:s.all(...v)})})}},
+  batch:xs=>{d.exec('BEGIN');try{const r=xs.map(s=>s.run());d.exec('COMMIT');return r}catch(e){d.exec('ROLLBACK');throw e}}}
+}
+
+import {inventory} from '../src/inventory.mjs'
+import {refresh} from '../src/queue.mjs'
+import {storeBoard} from '../src/postings.mjs'
+import {DAY} from '../public/freshness.mjs'
+import {sources,provider,compatibleCompanies,upstreamSlug} from '../public/catalog.mjs'
+
+
+import {workdayDay,fetchBoard} from '../src/feeds.mjs'
+import {recentDataJobs,dateMatches,searchJobs} from '../public/discovery.mjs'
+import {dateLabel} from '../public/freshness.mjs'
+import {recommendations} from '../src/postings.mjs'
+const time=Date.parse('2026-12-15T18:30:00Z'),baseURL='https://hpe.wd5.myworkdayjobs.com/jobsathpe'
+const item={id:'R112',title:'Associate Data Analyst',postedOn:'Posted Yesterday',publicUrl:baseURL+'/job/Seattle/Analyst_R112'}
+const posting={jobReqId:item.id,title:item.title,postedOn:item.postedOn,externalUrl:item.publicUrl,canApply:true,posted:true,country:{descriptor:'United States of America'},startDate:'2026-12-14'}
+const row={title:item.title,locationsText:'Seattle, WA',postedOn:item.postedOn,externalPath:'/job/Seattle/Analyst_R112',bulletFields:['R112']}
+test('Workday needs live identity and corroborated date, with no invented time of day',()=>{
+ assert.equal(workdayDay(item,posting,time),'2026-12-14T00:00:00+14:00')
+ for(const patch of [{jobReqId:'other'},{title:'Analyst'},{posted:false},{canApply:false},{postedOn:'Posted Today'},{postedOn:'Unknown'},{externalUrl:'https://example.org/'},{country:{}},{startDate:'2026-02-31'},{startDate:'2026-12-16'},{startDate:'2026-10-02'},{endDate:'2026-12-12'}])
+  assert.equal(workdayDay(item,{...posting,...patch},time),null)
+})
+test('Workday targeted search restores a buried job independently of current PDF, permits, views and a different user’s skip',async t=>{
+ const db=await fixture(t)
+ let calls=0
+ const request=async(url,o)=>{
+  calls++
+  if(o.method==='POST')return Response.json({total:40,jobPostings:JSON.parse(o.body).searchText==='data analyst'?[row]:[]})
+  return Response.json({jobPostingInfo:posting})
+ }
+ await refresh(db,'hpe',request,time)
+ assert.equal(calls,4)
+ const report=await inventory(db,time,true)
+ assert.equal(report.byChannel.workday.week,1);assert.equal(report.day,0)
+ assert(!compatibleCompanies.includes(sources.hpe))
+ const browse=id=>recommendations(db,{id,prefs:null,current_pdf:null},[],time+1,'all')
+ for(const id of ['a','b']){
+  await db.prepare('INSERT INTO accounts(id,login_hash,created) VALUES(?,?,?)').bind(id,id,time).run()
+  await db.prepare('INSERT INTO recommendation_views VALUES(?,?,?,?)').bind(id,'hpe:R112',time,Number(id==='a')).run()
+ }
+ assert.equal((await browse('a')).length,0)
+ const [job]=await browse('b')
+ assert.equal(job.shown,time)
+ assert.equal(recentDataJobs([], [job],time).length,1)
+ assert.match(dateLabel(job,time),/2026-12-14/)
+ assert.equal(dateMatches(job,'calendar',time),true)
+ assert.equal(dateMatches(job,'1',time),false)
+ assert.equal(dateMatches(job,'7',time),true)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM applications').first()).n,0)
+ assert.equal((await db.prepare('SELECT COUNT(*) n FROM dispatches').first()).n,0)
+})
+test('No synthetic posting day on a failed request, no result on confirmed closure and bounded lookups',async()=>{
+ for(const state of ['closed','missing','limited']){
+  let reads=0
+  const rows=await fetchBoard('hpe',async(url,o)=>{
+   if(o.method==='POST'){
+    if(state==='limited'&&JSON.parse(o.body).searchText==='data')return new Response(null,{status:429})
+    return Response.json({total:1,jobPostings:[row]})
+   }
+   reads++
+   return state==='closed'?Response.json({jobPostingInfo:{...posting,canApply:false}}):new Response(null,{status:503})
+  },[],time)
+  assert.equal(reads,state==='limited'?0:1)
+  if(state==='closed')assert.equal(rows.length,0)
+  else assert.equal(rows[0].first_published,null)
+ }
+})
+test('Data feed merges viewed roles once, filters the senior level and keeps search and application outcomes separate',()=>{
+ const junior={id:'a',title:item.title,company:'Example',location:'Remote',published:time-5000,dated:1,score:80,seen:time}
+ const other={...junior,id:'b',title:'Operations Analyst',explore:true}
+ const unseen={...junior,id:'c',dated:0,published:null,first_seen:time-6000}
+ const pool=recentDataJobs([junior,unseen,{...junior,id:'d',title:'Senior Data Scientist'},...['skipped','stage','status','receiptAt'].map(k=>({...junior,id:k,[k]:true}))],[other,junior,{...other,id:'e',seen:time-DAY}],time)
+ assert.equal(pool.length,4)
+ assert.deepEqual(searchJobs(pool,{days:'7',noSenior:true,order:'opportunity'},time),[junior,other])
+ assert.deepEqual(searchJobs(pool,{days:'found'},time),[unseen])
+ assert.deepEqual(searchJobs(pool,{query:'entry-level data analyst posted in the past 24 hours'},time),[junior])
+ assert.equal(dateMatches({...junior,published:time+1000},'1',time),false)
+})
+
+import {missingWorkdayBoards} from '../src/supply.mjs'
+test('Spare checks never require auto-apply, skip seniors and respect the board cooldown',async t=>{
+ const db=await fixture(t),before=time-2*3600000
+ const item={title:'Data Analyst',id:'R876',location:{name:'Seattle, WA'},first_published:null}
+ await storeBoard(db,'hpe',[{...item,publicUrl:baseURL+'/job/Seattle/Analyst_R876'}],before)
+ await storeBoard(db,'target',[{...item,title:'Senior Data Analyst',publicUrl:'https://target.wd5.myworkdayjobs.com/targetcareers/job/Seattle/Analyst_R876'}],before)
+ assert.deepEqual(await missingWorkdayBoards(db,time,0),[])
+ assert.deepEqual(await missingWorkdayBoards(db,before+1200,2),[])
+ assert.deepEqual(await missingWorkdayBoards(db,time,2),['hpe'])
+ assert.deepEqual(await missingWorkdayBoards(db,time+3600000,2),[])
+ assert.deepEqual(await missingWorkdayBoards(db,time+7*3600000,1),['hpe'])
+ assert.deepEqual(await missingWorkdayBoards(db,time+DAY,1),[])
+})

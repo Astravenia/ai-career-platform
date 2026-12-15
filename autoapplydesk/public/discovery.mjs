@@ -1,4 +1,4 @@
-import {DAY,byFreshness,recency} from './freshness.mjs'
+import {DAY,byFreshness,recency,calendarDate} from './freshness.mjs'
 
 import {analystTitle} from './duties.mjs'
 // A related title alone never authorizes a duty-based match.
@@ -31,11 +31,39 @@ function diverse(jobs,now){
 }
 const plain=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu,' ').trim()
 const aliases={ds:'data scientist',da:'data analyst',ba:'business analyst',mle:'machine learning engineer',swe:'software engineer',de:'data engineer',bi:'business intelligence',ml:'machine learning'}
+// This list only consumes the signed-in user's already deduplicated
+// recommendations. The application permit and supported channel are irrelevant.
+export function recentDataJobs(current,previous=[],now=Date.now()){
+ const unique=new Map()
+ for(const j of [...current,...previous]){
+  if(!j.id||unique.has(j.id)||j.skipped||j.receiptAt||j.status||j.stage||j.channel==='sandbox')continue
+  if(j.seen!=null&&(j.seen>now||j.seen<=now-DAY))continue
+  if(!jobFamilies(j.title).some(r=>['Data Analyst','Business Analyst','Data Scientist','Analytics Engineer','Data Engineer','Machine Learning Engineer'].includes(r)))continue
+  unique.set(j.id,j)
+ }
+ return [...unique.values()]
+}
+export function dateMatches(j,range,now){
+ if(!range)return true
+ if(range==='found')return !j.published&&!j.dated&&j.first_seen>now-DAY&&j.first_seen<=now
+ if(!j.dated||!j.published||j.published>now)return false
+ if(range==='calendar'){
+  const day=calendarDate(j)
+  return day===new Date(now).toISOString().slice(0,10)||day===new Date(now-DAY).toISOString().slice(0,10)
+ }
+ return now-j.published<Number(range)*DAY
+}
 export function searchJobs(rows,filters={},now=Date.now()){
- const terms=plain(filters.query).split(' ').filter(Boolean)
- const location=plain(filters.location)
+ const textQuery=plain(filters.query)
+ const timed=/\b(?:posted )?(?:in (?:the )?)?(?:past|last) 24 hours?$/
+ const early=/^entry level\b/
+ const terms=textQuery.replace(timed,'').replace(early,'').trim().split(' ').filter(Boolean)
+ const location=plain(filters.location),earlyOnly=early.test(textQuery),dailyOnly=timed.test(textQuery)
  const results=rows.filter(j=>{
-  if(filters.days && (!j.dated || !j.published || now-j.published>=Number(filters.days)*DAY))return false
+  if(!dateMatches(j,filters.days,now))return false
+  if(dailyOnly&&!dateMatches(j,'1',now))return false
+  if(earlyOnly&&levelOf(j.title)!=='entry')return false
+  if(filters.noSenior&&filters.level!=='senior'&&levelOf(j.title)==='senior')return false
   if(filters.duties&&!j.evidence)return false
   if(filters.remote && !/\bremote\b/i.test(j.location))return false
   if(location){
@@ -49,6 +77,11 @@ export function searchJobs(rows,filters={},now=Date.now()){
   const text=plain([j.company,j.title,j.location,j.evidence,...jobFamilies(j.title)].join(' '))
   return terms.every(term=>(aliases[term]&&text.includes(aliases[term]))||(' '+text+' ').includes(' '+term+' ')||term.length>2&&text.includes(term))
  })
+ if(filters.order==='opportunity')return results.sort((a,b)=>
+  recency(a,now)-recency(b,now)||Number(!!a.caution)-Number(!!b.caution)||
+  Number(!!a.explore)-Number(!!b.explore)||Number(!!a.related)-Number(!!b.related)||
+  Number(levelOf(b.title)==='entry')-Number(levelOf(a.title)==='entry')||
+  (b.published||b.first_seen||0)-(a.published||a.first_seen||0)||byFreshness(a,b,now))
  if(filters.order==='viewed')return results.sort((a,b)=>b.shown-a.shown)
  if(filters.order==='newest')return results.sort((a,b)=>(b.published||0)-(a.published||0))
  if(filters.order==='fit')return results.sort((a,b)=>b.score-a.score||byFreshness(a,b,now))
