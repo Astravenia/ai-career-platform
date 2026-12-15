@@ -6,7 +6,7 @@ import {reviewSummary,report,weeklyCSV,listingNote,reason} from './report.mjs'
 import {totals,onHold,recordState} from './progress.mjs'
 import {provider} from './catalog.mjs'
 import {searchJobs} from './discovery.mjs'
-import {sources} from './match.mjs'
+import {sources,dataTrack} from './match.mjs'
 import {dateLabel,eligible} from './freshness.mjs'
 import {policy,permitted,maxAuto,companyNames,supported} from './policy.mjs';
 import {roles,skills} from './match.mjs';
@@ -182,6 +182,20 @@ async function showOps(result){
   finally{b.disabled=false}
  }
 }
+function handoffPanel(jobs){
+ if(data.managed||!data.profile||!data.current)return ''
+ const now=Date.now(),week=7*86400000
+ const supportedNames=new Set(data.supported||[])
+ const current=j=>j.url&&j.channel!=='sandbox'&&!j.receiptAt&&!data.profile.filters?.excluded?.includes(j.company)&&
+  (j.published?j.published<=now&&now-j.published<week:j.first_seen<=now&&now-j.first_seen<week)
+ const holds=jobs.filter(j=>current(j)&&j.pdf===data.current&&
+  (onHold(j)||j.status==='review'&&!j.stage&&j.detail?.startsWith('Saved for manual review.'))&&
+  !/closed|no longer|stale|unavailable|not current|restriction|years of experience|prior experience/i.test(j.detail||''))
+ const assistedJobs=data.recs.filter(j=>current(j)&&!j.related&&!j.explore&&!j.caution&&!supportedNames.has(j.company))
+ if(!holds.length&&!assistedJobs.length)return ''
+ const row=(j,saved)=>'<div class="entry"><div><strong>'+esc(j.title)+'</strong><p class="mini">'+esc(j.company)+' · '+esc(dateLabel(j))+'</p><p>'+esc(saved?(onHold(j)?j.detail:'Saved for manual review'):'This form opens on the employer site.')+'</p></div>'+btn(saved?'Continue':'Save & continue',saved?'continue-hold':'save-handoff','btn',j.id)+'</div>'
+ return '<section class="panel block"><div class="row"><h2>Finish on employer sites</h2>'+btn('All records','Applications','textlink')+'</div><p>'+holds.length+' saved or held · '+assistedJobs.length+' new matches for manual submission</p><p class="mini">Save a job to remove it from automatic selection. Open the form, copy confirmed details and attach the PDF. A new form may start blank. Report only after seeing confirmation.</p><div class="list">'+holds.slice(0,3).map(j=>row(j,true)).join('')+assistedJobs.slice(0,3).map(j=>row(j,false)).join('')+'</div></section>'
+}
 function heldChecks(jobs){
  const stopped=jobs.filter(onHold).sort((a,b)=>b.updated-a.updated)
  if(!stopped.length)return ''
@@ -199,7 +213,7 @@ function overview(){
  (!data.managed&&(!data.current||!data.profile)?'<div class="notice"><b>Get started</b>　1. Upload PDF　 →　2. Save reusable answers　 →　3. Connect Gmail　 →　4. Enable auto-apply</div>':'')+
  (data.permit&&data.mailbox?.state!=='linked'?'<div class="notice">Mailbox unavailable. Sending is blocked until the connection is restored. Review your authorization after reconnecting.</div>':'')+
  (data.profile&&!data.profile.sponsorNow?'<div class="notice">Save recurring answers once for future applications. '+btn('Complete profile','Settings','textlink')+'</div>':'')+
- '<div class="stats panel">'+stats.map(([s,n])=>'<div class="stat">'+s+'<strong>'+n+'</strong></div>').join('')+'</div><p class="mini statusnote">All time · '+count.site+' confirmed on site. '+count.saved+' saved without a completed check. Only stopped checks count as holds. Email confirmations may overlap. Tests and unverified self-reports are excluded.</p>'+progress+noticeInbox()+controls()+heldChecks(jobs)+weekly()+'<div class="columns"><div class="panel block chartbox"><h2>Jobs added</h2><p>Last 7 days · test runs excluded</p><div class="chart">'+bars+'</div></div>'+schedule()+'</div><div class="panel block"><div class="row"><h2>Recent applications</h2>'+btn('View all →','Applications','textlink')+'</div><div class="list">'+(data.apps.slice(0,5).map(x=>item(x)).join('')||empty('No records yet','Jobs you save or add through scheduled search will appear here.',data.current&&data.profile?'Jobs':'','Browse jobs'))+'</div></div>'
+ '<div class="stats panel">'+stats.map(([s,n])=>'<div class="stat">'+s+'<strong>'+n+'</strong></div>').join('')+'</div><p class="mini statusnote">All time · '+count.site+' confirmed on site. '+count.saved+' saved without a completed check. Only stopped checks count as holds. Email confirmations may overlap. Tests and unverified self-reports are excluded.</p>'+progress+handoffPanel(jobs)+noticeInbox()+controls()+heldChecks(jobs)+weekly()+'<div class="columns"><div class="panel block chartbox"><h2>Jobs added</h2><p>Last 7 days · test runs excluded</p><div class="chart">'+bars+'</div></div>'+schedule()+'</div><div class="panel block"><div class="row"><h2>Recent applications</h2>'+btn('View all →','Applications','textlink')+'</div><div class="list">'+(data.apps.slice(0,5).map(x=>item(x)).join('')||empty('No records yet','Jobs you save or add through scheduled search will appear here.',data.current&&data.profile?'Jobs':'','Browse jobs'))+'</div></div>'
 }
 function resumes(){
  const current=data.files.find(f=>f.id===data.current)
@@ -442,13 +456,13 @@ function assisted(j){
  const v=provider(k),label={workday:'Workday',smartrecruiters:'SmartRecruiters',ashby:'Ashby',lever:'Lever',greenhouse:'Greenhouse'}[v]
  if(!label)return ''
  const route=listingNote(j,supported)
- const copy=[['Full name',p.name],['Email',p.email],['Phone',p.phone],['Location',p.home],['LinkedIn',p.linkedin],...reusable(p)].filter(x=>x[1])
+ const copy=[['Full name',p.name],['Email',p.email],['Phone',p.phone],['Location',p.home],['LinkedIn',p.linkedin],['University',p.schoolName],['Major',p.studyField],['Years of experience',p.experienceYears],['GitHub',p.github],...reusable(p)].filter(x=>x[1])
  const helper=v==='workday'&&!demo?'<p><a class="textlink" href="/Workday-Helper.zip" download>Download Workday helper</a> · '+btn('Export job contact file','workday','textlink',j.job||j.id)+'</p><p class="mini">This private file contains contact details. The browser helper fills matching blank fields only on this job. Delete after use. Review and submit on the employer site.</p>':''
- return '<div class="handoff15">'+helper+'<b>'+label+' · '+esc(route)+'</b><p class="mini">'+(v==='workday'?'Choose Apply and sign in if requested. ':!j.dated?'Posting time unavailable. ':'')+'Review the employer’s questions. Use the saved resume below. Mark a submission only after seeing confirmation.</p><details><summary>Copy saved answers</summary>'+copy.map(([l,x])=>'<label>'+esc(l)+'<input readonly value="'+esc(x)+'"></label>').join('')+'</details></div>'
+ return '<div class="handoff15">'+helper+'<b>'+label+' · '+esc(route)+'</b><p class="mini">'+(v==='workday'?'Choose Apply and sign in if requested. ':!j.dated?'Posting time unavailable. ':'')+'Review the employer’s questions. Use the saved resume below. Mark a submission only after seeing confirmation.</p><details '+(onHold(j)||j.detail?.startsWith('Saved for manual review.')?'open':'')+'><summary>Copy saved answers</summary>'+copy.map(([l,x])=>'<div class="answer"><label>'+esc(l)+'<input readonly value="'+esc(x)+'"></label>'+btn('Copy','copy-field','textlink')+'</div>').join('')+'</details></div>'
 }
 function details(j,isJob){
  const f=data.files.find(f=>f.id===(isJob?data.current:j.pdf));
- modal.innerHTML='<div class="row"><b>'+esc(j.company)+'</b>'+btn('Close ×','close','textlink')+'</div><br><h2>'+esc(j.title)+'</h2><p>'+esc(j.location)+'</p>'+(j.channel==='sandbox'?'':'<p class="mini">'+esc(dateLabel(j))+(j.edited?' · Last edited '+nice(j.edited):'')+(j.first_seen?' · First found '+nice(j.first_seen):'')+'</p>')+'<p>'+(isJob?esc(j.reason):tag(j)+' · '+nice(j.created))+'</p><p>'+esc(j.status==='review'?rowReason(j):j.detail||'Review the original requirements before applying.')+'</p>'+(isJob||j.status==='review'?assisted(j)+(f?btn('Resume & cover letter','tailor','btn',j.job||j.id):''):'')+(j.receipt?'<p><b>'+esc(j.receipt)+'</b></p>':'')+'<div class="sep"></div><div class="row"><span class="break">'+esc(f?.filename||(isJob?'No resume selected':'Resume deleted'))+'</span>'+(f?fileLink(f):'')+'</div><div class="actions">'+(j.url?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(pathToForm(j))+'">Employer form ↗</a>':'')+(isJob?(data.current&&data.profile?btn('Save for review','save','btn',j.id):'<span class=mini>Add a resume and preferences to save jobs.</span>')+btn('Skip job','skip','textlink subtle',j.id):j.status==='review'?(demo?'':data.profile?.filters?.excluded?.includes(j.company)?'<span class="pill gray">Excluded</span>':j.pdf!==data.current?(data.current?btn('Use current resume','swap','btn',j.id):'<span class="mini">Add a resume in Resumes first.</span>'):supported.includes(j.company)?btn('Review form','prepare','btn primary',j.id):'<span class="mini">Complete the application on the employer site.</span>')+btn('I submitted this','reported','btn',j.id):['reported','submitted','confirmed'].includes(j.status)?btn('Mark interview','interview','btn',j.id):'')+(!isJob&&j.channel!=='sandbox'&&!['queued','sending','filling','closed'].includes(j.status)?btn('Archive','closed','textlink',j.id):'')+'</div>';modal.showModal()
+ modal.innerHTML='<div class="row"><b>'+esc(j.company)+'</b>'+btn('Close ×','close','textlink')+'</div><br><h2>'+esc(j.title)+'</h2><p>'+esc(j.location)+'</p>'+(j.channel==='sandbox'?'':'<p class="mini">'+esc(dateLabel(j))+(j.edited?' · Last edited '+nice(j.edited):'')+(j.first_seen?' · First found '+nice(j.first_seen):'')+'</p>')+'<p>'+(isJob?esc(j.reason):tag(j)+' · '+nice(j.created))+'</p><p>'+esc(j.status==='review'?rowReason(j):j.detail||'Review the original requirements before applying.')+'</p>'+(isJob||j.status==='review'?assisted(j)+(f?btn('Resume & cover letter','tailor','btn',j.job||j.id):''):'')+(j.receipt?'<p><b>'+esc(j.receipt)+'</b></p>':'')+'<div class="sep"></div><div class="row"><span class="break">'+esc(f?.filename||(isJob?'No resume selected':'Resume deleted'))+'</span>'+(f?fileLink(f):'')+'</div><div class="actions">'+(j.url&&!['uncertain','sending','submitted','confirmed','reported','queued','filling'].includes(j.status)&&!j.receiptAt&&!['uncertain','submitted','sending'].includes(j.stage)?'<a class="btn primary" target="_blank" rel="noopener noreferrer" href="'+esc(pathToForm(j))+'">Employer form ↗</a>':'')+(isJob?(data.current&&data.profile?btn('Save for review','save','btn',j.id):'<span class=mini>Add a resume and preferences to save jobs.</span>')+btn('Skip job','skip','textlink subtle',j.id):j.status==='review'?(demo?'':data.profile?.filters?.excluded?.includes(j.company)?'<span class="pill gray">Excluded</span>':j.pdf!==data.current?(data.current?btn('Use current resume','swap','btn',j.id):'<span class="mini">Add a resume in Resumes first.</span>'):supported.includes(j.company)?btn('Review form','prepare','btn primary',j.id):'<span class="mini">Complete the application on the employer site.</span>')+btn('I submitted this','reported','btn',j.id):['reported','submitted','confirmed'].includes(j.status)?btn('Mark interview','interview','btn',j.id):'')+(!isJob&&j.channel!=='sandbox'&&!['queued','sending','filling','closed'].includes(j.status)?btn('Archive','closed','textlink',j.id):'')+'</div>';modal.showModal()
 }
 async function tailorResume(id){
  const row=data.apps.find(x=>x.job===id||demo&&x.id===id)||data.recs.concat(data.previous||[]).find(x=>x.id===id)
@@ -506,6 +520,26 @@ async function saveForm(e){
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-do]');if(!b)return;e.preventDefault();
  const {do:act,id}=b.dataset;
+ if(act==='copy-field'){
+  const input=b.closest('.answer')?.querySelector('input[readonly]')
+  if(!input||!modal.open)return
+  try{await navigator.clipboard.writeText(input.value);b.textContent='Copied'}
+  catch{input.select();b.textContent='Selected · copy manually'}
+  return
+ }
+ if(act==='continue-hold'||act==='save-handoff'){
+  if(demo)return notify('Preview only. No application was sent.')
+  if(data.managed)return
+  b.disabled=true
+  try{
+   if(act==='save-handoff')await api('save',{job:id})
+   await load()
+   const row=data.apps.find(j=>act==='save-handoff'?j.job===id:j.id===id)
+   if(!row||row.pdf!==data.current||row.receiptAt||!(onHold(row)||row.status==='review'&&!row.stage&&row.detail?.startsWith('Saved for manual review.')))throw Error('Status changed. Check Applications before continuing.')
+   details(row,false)
+  }catch(err){notify(err.message);b.disabled=false}
+  return
+ }
  if(act==='answers'){
   returnApplication=modal.dataset.returnId;modal.close();page='Settings';render()
   const card=[...document.querySelectorAll('[data-company]')].find(c=>c.dataset.company===id)
@@ -529,6 +563,15 @@ document.addEventListener('click',async e=>{
    }
    if(data===current){await load();notify('Rechecked '+checked+' of '+rows.length+' recent holds. No applications sent.')}
   }finally{button.disabled=false}
+  return
+ }
+ if(act==='enable-track'&&!demo&&!data.managed&&data.permit){
+  if(!$('track-confirm')?.checked)return notify('Confirm the expanded roles first.')
+  b.disabled=true
+  try{
+   await api('analyst-duties',{accept:true,scope:'data-track',allowUndated:!!$('track-undated')?.checked,revision:data.revision,since:data.permit.since,expires:data.permit.expires})
+   await load();notify('Data track enabled. Daily cap, companies and end date are unchanged.')
+  }catch(err){notify(err.message);b.disabled=false}
   return
  }
  if(act==='enable-duties'&&!demo&&data.permit){
@@ -651,15 +694,20 @@ function controls(){
  const approved=new Set(permit?JSON.parse(permit.companies):[])
  const additional=permit?permitted(r).filter(name=>!approved.has(name)).length:0
  const scopeNote=additional?'<p class="mini">'+additional.toLocaleString('en-US')+' other companies support form checks. They are outside your approved list. To add them, pause, review the updated list and enable auto-apply again.</p>':''
+ const trackAvailable=dataTrack({...p,filters:{dataTrack:true}})
+ const scopeText='Add Data Analyst, Data Scientist and Business Analyst roles. Related roles such as Operations and BI need data duties in the description. Allow minimum experience below 3 years. Employers with no stated sponsorship policy are included. Your answers stay unchanged.'
+ const undatedText='If there is room after dated jobs, allow live data openings with no posting date first seen less than 7 days ago. Their actual age is unknown.'
+ const undatedBox='<label class="ticks"><input type="checkbox" id="track-undated" '+(r.dataTrack&&r.allowUndated?'checked':'')+'>'+undatedText+'</label>'
+ const extraScope=!trackAvailable?'':permit?r.dataTrack?'<p><b>Data track on</b> · '+(r.allowUndated?'Undated backup on':'Verified dates only')+'</p><p class="mini">'+scopeText+(r.allowUndated?' '+undatedText:'')+'</p>':data.managed||demo?'':'<details class="policy-info"><summary>Expand to data roles</summary><p>'+scopeText+'</p>'+undatedBox+'<label class="ticks"><input type="checkbox" id="track-confirm">I authorize these additional real applications with my current resume, companies, daily limit and expiration.</label>'+btn('Enable data track','enable-track','btn')+'</details>':'<div><label class="ticks"><input type="checkbox" id="data-track" '+(r.dataTrack?'checked':'')+'>Data track · '+scopeText+'</label>'+undatedBox+'</div>'
  const offerDuties=p.roles.includes('Data Analyst')&&!p.analystSpecialties
  const explanation='Include related analyst titles such as Product, Operations or BI only when the job description identifies an analytics tool and analytical work. The current description is checked again before submission.'
  const matchControl=!offerDuties?'':r.analystDuties?'<p><b>Analyst description matching on</b></p><p class="mini">'+explanation+'</p>':!data.managed&&!demo?'<details class="policy-info"><summary>Add related analyst roles</summary><p>'+explanation+'</p><p>Allow real applications under the current company list, daily cap and end date. Pause auto-apply to change these settings.</p>'+btn('Enable analyst applications by duties','enable-duties','btn')+'</details>':''
- if(permit)return top+overview+scopeNote+matchControl+'<p><b>'+permit.limit_n+' per day</b> · '+approved.size+' approved companies</p><details class="policy-info"><summary>Approved company list</summary><p class="firms15">'+esc(JSON.parse(permit.companies).join(', '))+'</p></details><p class="mini">Priority · '+esc(r.priority.join(', ')||'None')+'　 Excluded · '+esc(r.excluded.join(', ')||'None')+'</p>'+waiting+'<p class="mini">Pause to change your limit or company preferences. Scheduled search stays on.</p></section>'
+ if(permit)return top+overview+scopeNote+extraScope+(r.dataTrack?'':matchControl)+'<p><b>'+permit.limit_n+' per day</b> · '+approved.size+' approved companies</p><details class="policy-info"><summary>Approved company list</summary><p class="firms15">'+esc(JSON.parse(permit.companies).join(', '))+'</p></details><p class="mini">Priority · '+esc(r.priority.join(', ')||'None')+'　 Excluded · '+esc(r.excluded.join(', ')||'None')+'</p>'+waiting+'<p class="mini">Pause to change your limit or company preferences. Scheduled search stays on.</p></section>'
  const reason=data.managed?'Save the limit for handoff. Only the candidate can enable applications after Google verification and Gmail connection.':!p.first||!p.last||!p.phone?'Add your name and US phone in Settings.':p.work!=='yes'?'Check your US work authorization.':m?.state!=='linked'?'Connect Gmail to enable auto-apply.':m.email!==p.email?'Match your application email to your connected Gmail.':''
  const editor=(k,label,hint)=>'<div><label for="company-'+k+'">'+label+'</label><input id="company-'+k+'" placeholder="'+hint+'" value="'+esc(r[k].join(', '))+'" autocomplete="off" maxlength="1200"><select aria-label="Add to '+label+'" data-add="'+k+'"><option value="">+ Choose a company · type above to filter</option>'+companyNames.slice(0,60).map(n=>'<option>'+esc(n)+'</option>').join('')+'</select></div>'
  return top+overview+
- '<div class="auto-options"><div><b id="reach"></b><p class="mini">First 24 hours prioritized · Under 7 days only · Resets at midnight UTC</p></div><label>Daily application limit<select id="daily-auto">'+Array.from({length:maxAuto},(_,i)=>'<option value="'+(i+1)+'" '+(r.limit===i+1?'selected':'')+'>'+(i+1)+' per day</option>').join('')+'</select></label></div>'+
- (offerDuties?'<label class="ticks"><input type="checkbox" id="duty-match" '+(r.analystDuties?'checked':'')+'>'+explanation+'</label>':'')+
+ '<div class="auto-options"><div><b id="reach"></b><p class="mini">First 24 hours prioritized · Dated jobs under 7 days · Resets at midnight UTC</p></div><label>Daily application limit<select id="daily-auto">'+Array.from({length:maxAuto},(_,i)=>'<option value="'+(i+1)+'" '+(r.limit===i+1?'selected':'')+'>'+(i+1)+' per day</option>').join('')+'</select></label></div>'+
+ extraScope+(offerDuties?'<label class="ticks"><input type="checkbox" id="duty-match" '+(r.analystDuties?'checked':'')+'>'+explanation+'</label>':'')+
  '<details class="company-policy"><summary>Company preferences <span class="mini" id="company-count"></span></summary><div class="setup">'+editor('excluded','Exclude from search and applications','e.g. Microsoft, Coinbase')+editor('priority','Prioritize matching roles','e.g. Figma, Reddit')+'</div><p class="mini">Use commas between names. Exclusions always win. Names outside our boards are saved for later.</p><p id="company-feedback"></p></details>'+
  '<details class="policy-info"><summary>View eligible companies and application details</summary><p class="firms15" id="eligible"></p><p>'+esc([p.first,p.last].filter(Boolean).join(' ')+' · '+(p.phone||'Phone missing'))+'</p><p>'+esc([p.home,p.linkedin,p.employer,p.jobTitle,'Work authorization · '+p.work,'Sponsorship · '+p.sponsor,p.locatedUS&&'Located in US · '+p.locatedUS,...[p.analystSpecialties?'Analyst specialties enabled':'',p.schoolName,p.studyField,p.graduation,p.gpa,p.github,p.experienceYears].filter(Boolean),...reusable(p).map(([l,v])=>l+' · '+v),...Object.keys(privacyOptions).filter(k=>p.privacyOptions?.[k]).map(k=>privacyOptions[k]),p.includeDataEntry&&'Additional analyst roles included',p.kbraReferred&&'KBRA referral · '+(p.kbraReferrer||yn(p.kbraReferred)),p.kbraConflict&&'KBRA disclosure · '+(p.kbraDisclosure||yn(p.kbraConflict)),...Object.keys(p.notices||{}).map(k=>noticeRules[k]?.company+' notice saved')].filter(Boolean).join(' / '))+'</p></details>'+
  '<p id="policy-error" class="error" role="alert"></p>'+waiting+
@@ -675,7 +723,7 @@ function bindControls(){
   err.textContent=''
   if(start)start.disabled=true
   try{
-   const filters=policy({analystDuties:!!$('duty-match')?.checked,limit:Number($('daily-auto').value),excluded:read('excluded'),priority:read('priority')})
+   const filters=policy({dataTrack:!!$('data-track')?.checked,allowUndated:!!$('track-undated')?.checked,analystDuties:!!$('duty-match')?.checked,limit:Number($('daily-auto').value),excluded:read('excluded'),priority:read('priority')})
    const companies=permitted(filters,view.supported)
    const {excluded,priority}=filters
    const known=companyNames.filter(c=>!excluded.includes(c))
@@ -689,6 +737,17 @@ function bindControls(){
    else if(start)start.disabled=false
    return {filters,companies}
   }catch(e){err.textContent=e.message}
+ }
+ if($('data-track')){
+  const syncTrack=()=>{
+   const active=$('data-track').checked
+   if(!active)$('track-undated').checked=false
+   $('track-undated').disabled=!active
+   if($('duty-match'))$('duty-match').disabled=active
+   update()
+  }
+  $('data-track').onchange=syncTrack
+  syncTrack()
  }
  for(const k of ['priority','excluded'])$('company-'+k).oninput=()=>{
   const q=$('company-'+k).value.split(',').pop().trim().toLowerCase()

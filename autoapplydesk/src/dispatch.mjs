@@ -1,3 +1,4 @@
+import {dataTrack,trackTitle} from '../public/match.mjs'
 import {waitingNotice} from '../public/privacy-options.mjs'
 import {liveGate,liveArgs} from './postings.mjs'
 import {identity,sourceDate,DAY,AUTO_DAYS,MAX_DAYS} from '../public/freshness.mjs'
@@ -45,8 +46,10 @@ export async function handleApply(env,a,b,path){
  if(path==='/api/analyst-duties'){
   // Extend only role matching on the selected active grant. Pin its dates,
   // PDF, company snapshot and daily cap without re-authorizing prior records.
-  requireIt(b.accept===true&&b.scope==='analyst-duties'&&p.roles.includes('Data Analyst')&&p.filters&&!p.filters.analystDuties&&!p.analystSpecialties,'Check the current Data Analyst preferences.')
-  const token=crypto.randomUUID(),next=JSON.stringify({...p,filters:{...p.filters,analystDuties:true,token}})
+  const broad=b.scope==='data-track'
+  if(broad)requireIt(b.accept===true&&p.filters&&!p.filters.dataTrack&&typeof b.allowUndated==='boolean'&&dataTrack({...p,filters:{dataTrack:true}}),'Check the active graduate data track and its date preference.')
+  else requireIt(b.accept===true&&b.scope==='analyst-duties'&&p.roles.includes('Data Analyst')&&p.filters&&!p.filters.analystDuties&&!p.analystSpecialties,'Check the current Data Analyst preferences.')
+  const token=crypto.randomUUID(),next=JSON.stringify({...p,filters:{...p.filters,...(broad?{dataTrack:true,allowUndated:b.allowUndated}:{analystDuties:true}),token}})
   const result=await db.batch([
    db.prepare("UPDATE accounts SET prefs=?,revision=revision+1,last_run=0 WHERE id=? AND revision=? AND current_pdf=? AND enabled=1 AND lease_until<? AND EXISTS(SELECT 1 FROM permits WHERE uid=? AND revision=? AND pdf=? AND since=? AND expires=? AND expires>?) AND NOT EXISTS(SELECT 1 FROM dispatches WHERE uid=? AND stage IN ('queued','filling','sending')) AND EXISTS(SELECT 1 FROM mailbox WHERE uid=? AND state='linked' AND email=?)")
     .bind(next,id,a.revision,a.current_pdf,now,id,a.revision,a.current_pdf,b.since||0,b.expires||0,now,id,id,p.email),
@@ -61,6 +64,7 @@ export async function handleApply(env,a,b,path){
   requireIt([7,30,90].includes(days),'Choose 7, 30 or 90 days.')
   let rules
   try{rules=policy(b.filters)}catch(err){requireIt(false,err.message)}
+  if(rules.dataTrack)requireIt(dataTrack({...p,filters:rules}),'Select a graduate data role in Settings first.')
   if(rules.analystDuties)requireIt(p.roles.includes('Data Analyst')&&!p.analystSpecialties,'Choose duty matching or the broader title list in Settings.')
   const firms=permitted(rules)
   if(start){
@@ -110,7 +114,7 @@ export async function handleApply(env,a,b,path){
 const allowance="SELECT 1 FROM permits p JOIN accounts a ON p.uid=a.id JOIN applications j ON j.uid=p.uid JOIN mailbox m ON m.uid=a.id WHERE j.id=? AND p.uid=? AND p.revision=a.revision AND a.enabled=1 AND p.pdf=j.pdf AND a.current_pdf=p.pdf AND p.expires>? AND j.created>=p.since AND m.state='linked' AND m.email=json_extract(a.prefs,'$.email') AND NOT EXISTS (SELECT 1 FROM json_each(a.prefs,'$.filters.excluded') WHERE value=j.company) AND j.company IN (SELECT value FROM json_each(p.companies)) AND (SELECT count(*) FROM dispatches d WHERE d.uid=p.uid AND d.mode='schedule' AND d.stage IN ('sending','submitted','uncertain') AND d.stamp>=?)<p.limit_n"
 const day=t=>Math.floor(t/DAY)*DAY
 async function enqueue(db,now,owner){
- const row=await one(db,"SELECT j.id,j.uid,a.revision FROM applications j JOIN posting_meta pm ON pm.id=j.job JOIN permits p ON p.uid=j.uid JOIN accounts a ON a.id=j.uid WHERE (? IS NULL OR j.uid=?) AND j.channel IN ('greenhouse','ashby','lever') AND j.detail=? AND j.created>=p.since AND j.created>=? AND NOT EXISTS (SELECT 1 FROM json_each(a.prefs,'$.filters.excluded') WHERE value=j.company) AND j.company IN (SELECT value FROM json_each(p.companies)) AND j.status='review' AND a.enabled=1 AND j.pdf=p.pdf AND a.revision=p.revision AND p.expires>? AND NOT EXISTS (SELECT 1 FROM dispatches WHERE app=j.id) AND (SELECT COUNT(*) FROM dispatches WHERE uid=j.uid AND mode='schedule' AND stage IN ('sending','submitted','uncertain') AND stamp>=?)<p.limit_n AND "+liveGate(true)+" ORDER BY CASE WHEN pm.published>? THEN 0 WHEN pm.published>? THEN 1 ELSE 2 END, EXISTS(SELECT 1 FROM json_each(a.prefs,'$.filters.priority') WHERE value=j.company) DESC,j.score DESC,pm.published DESC,j.created LIMIT 1",owner,owner,newMatch,now-DAY,now,day(now),...liveArgs(true,now),now-DAY,now-3*DAY)
+ const row=await one(db,"SELECT j.id,j.uid,a.revision FROM applications j JOIN posting_meta pm ON pm.id=j.job JOIN permits p ON p.uid=j.uid JOIN accounts a ON a.id=j.uid WHERE (? IS NULL OR j.uid=?) AND j.channel IN ('greenhouse','ashby','lever') AND j.detail=? AND j.created>=p.since AND j.created>=? AND NOT EXISTS (SELECT 1 FROM json_each(a.prefs,'$.filters.excluded') WHERE value=j.company) AND j.company IN (SELECT value FROM json_each(p.companies)) AND j.status='review' AND a.enabled=1 AND j.pdf=p.pdf AND a.revision=p.revision AND p.expires>? AND NOT EXISTS (SELECT 1 FROM dispatches WHERE app=j.id) AND (SELECT COUNT(*) FROM dispatches WHERE uid=j.uid AND mode='schedule' AND stage IN ('sending','submitted','uncertain') AND stamp>=?)<p.limit_n AND "+liveGate(true)+" ORDER BY CASE WHEN pm.published IS NULL THEN 3 WHEN pm.published>? THEN 0 WHEN pm.published>? THEN 1 ELSE 2 END, EXISTS(SELECT 1 FROM json_each(a.prefs,'$.filters.priority') WHERE value=j.company) DESC,j.score DESC,pm.published DESC,j.created LIMIT 1",owner,owner,newMatch,now-DAY,now,day(now),...liveArgs(true,now),now-DAY,now-3*DAY)
  if(!row||!await one(db,allowance,row.id,row.uid,now,day(now)))return
  await db.batch([db.prepare("INSERT OR IGNORE INTO dispatches SELECT id,uid,?,'queued',?,'{}',NULL,'schedule' FROM applications WHERE id=? AND status='review' AND detail=?").bind(row.revision,now,row.id,newMatch),
  db.prepare("UPDATE applications SET status='queued',detail='Authorized scheduled application.' WHERE id=? AND status='review' AND EXISTS(SELECT 1 FROM dispatches WHERE app=? AND stage='queued')").bind(row.id,row.id)])
@@ -142,11 +146,14 @@ export async function dispatch(env,{prepare=plan,submit=deliver,owner=null,swept
  try{
   if(now-task.stamp>DAY||rev!==a.revision||!supported.includes(j.company)||!await guard())throw Error('paused')
   const f=await preflight(prepare,j,p,JSON.parse(task.answers))
+  if(mode==='schedule'&&p.filters?.allowUndated&&!f.source)throw Error('stale')
   if(f.source){
    const meta=await one(db,'SELECT * FROM posting_meta WHERE id=?',j.job)
    const src=identity(f.source),published=sourceDate(f.source.first_published)
    if(!meta||src.opening&&meta.opening&&src.opening!==meta.opening||src.req&&meta.req&&src.req!==meta.req)throw Error('changed')
-   if(mode==='schedule'&&!published||published&&published<=Date.now()-(mode==='schedule'?AUTO_DAYS:MAX_DAYS)*DAY)throw Error('stale')
+   const fallback=f.source.undated===true&&f.source.first_published==null&&meta.published==null&&!meta.dated&&
+    p.filters?.allowUndated===true&&dataTrack(p)&&trackTitle(j.title)
+   if(mode==='schedule'&&!published&&!fallback||published&&published<=Date.now()-(mode==='schedule'?AUTO_DAYS:MAX_DAYS)*DAY)throw Error('stale')
   }
   if(task.signature&&task.signature!==f.signature)throw Error('changed')
   if(!f.ready){

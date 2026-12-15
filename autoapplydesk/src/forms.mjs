@@ -95,7 +95,7 @@ export function makePlan(job,p,doc,extras={},verifiedVersion=""){
  }
  if(!['first_name','last_name','email','resume'].every(k=>fields.some(f=>f.name===k)))manual.push(unsupported)
  if(!p.work||p.work!=='yes')manual.push('Check work eligibility on the employer site.')
- manual.unshift(...checks(p,doc.content))
+ manual.unshift(...checks(p,doc.content,doc.title))
  if(/(?:no|prohibit(?:s|ed)?|do not (?:use|permit)) (?:the use of )?(?:automated (?:tools|applications|submissions)|bots|ai (?:tools|assistance))/i.test(doc.content||''))manual.push('Check the employer’s application rules directly.')
  if(doc.absolute_url && !hostedForm(doc.absolute_url,upstreamSlug(board),id) || /^(stripe|airbnb)$/.test(board))manual.push('This company uses a custom form. Review the answers here and finish on its website.')
  return {fields,manual:[...new Set(manual)],ready:!manual.length&&fields.every(f=>!f.required||f.value),url,board}
@@ -116,5 +116,5 @@ export async function plan(job,p,extras={}){
  if(!doc.absolute_url||!doc.content)result.manual.push('Open the employer site to verify the posting.')
  if(result.manual.length)result.ready=false
  const signature=await hash(JSON.stringify([job.id,job.pdf,doc.title,doc.location.name,doc.content,doc.questions,doc.data_compliance,doc.location_questions,...(version?[version]:[])]))
- return {...result,signature,source:{first_published:doc.first_published,internal_job_id:doc.internal_job_id,requisition_id:doc.requisition_id}}
+ return {...result,signature,source:{first_published:doc.first_published,undated:doc.first_published==null&&!!doc.absolute_url&&!!doc.content,internal_job_id:doc.internal_job_id,requisition_id:doc.requisition_id}}
 }

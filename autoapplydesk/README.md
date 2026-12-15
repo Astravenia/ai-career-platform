@@ -1,4 +1,4 @@
-# AutoApplyDesk 0.22.1+2
+# AutoApplyDesk 0.22.1+3
 
 Free, self-hostable job search and application tracker. No subscription, checkout or billing credentials. Infrastructure and external service charges depend on the host. Visit /demo without signing in. The demo uses sample data and does not connect to private APIs. Registration can be configured separately. This source archive defaults to invitations for self-hosting.
 
@@ -24,7 +24,8 @@ Open http://127.0.0.1:8792/demo for sample data. For a fresh local workspace, us
 
 ## Scope and operation
 
-- The directory counts boards. Active employers and recently published openings are separate measurements. Search favors the first 24 hours. Automatic submission requires a known, recent posting within seven days and an active grant. Older or undated openings may still be researched manually.
+- The directory counts boards. Active employers and recently published openings are separate measurements. Search favors the first 24 hours. Scheduled submission requires an active grant and prioritizes verified dates under seven days. Known older postings stay out. Graduate data applicants can explicitly opt into a backup for openings without a publication date after dated matches run out. The opening must be live and first seen less than seven days ago. Its actual age remains unknown.
+- Select Expand to data roles in Auto-apply for broader graduate data matching, including minimum experience below three years. Specialized analyst openings require clear data duties. A missing sponsorship policy is distinct from a stated restriction. Finish on employer sites provides a link, saved answers and the resume for manual steps. Opening an employer form does not count as a submission.
 - Greenhouse, Ashby and Lever support selected hosted forms. Employers can change their requirements. Unknown answers, personal declarations, identity checks and challenges can require a human. Installation instructions for the optional Workday helper are in workday-helper/README.txt. The user reviews fields, uploads and submits on Workday.
 - Local similarity suggestions are for review. Tailoring reorders existing resume bullets and prepares a letter draft in the browser. Review before exporting. Scheduled submissions use the approved resume. Gmail outcome tracking is optional and matching can miss messages. Submitted, receipt and manual counts measure different things.
 - Optional matching for Data Analyst uses a related title, a named tool and work such as querying data, producing dashboards or measuring experiments. It uses deterministic rules, with the current posting checked again before a form can be submitted. Existing grants retain their original scope unless their owner opts in. Related roles with restrictions remain visible in Jobs. Job description checks are shared across workspaces. The production worker stores short labels only.

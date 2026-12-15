@@ -18,7 +18,8 @@ export function policy(input){
  if(!Number.isInteger(input?.limit)||input.limit<1||input.limit>maxAuto)throw Error('Select a daily limit from 1 to '+maxAuto+'.')
  const excluded=companyList(input.excluded)
  const priority=companyList(input.priority).filter(c=>!excluded.some(e=>key(e)===key(c)))
- return {limit:input.limit,excluded,priority,...(input.analystDuties===true?{analystDuties:true}:{})}
+ if(input.allowUndated===true&&input.dataTrack!==true)throw Error('Select the data track before using undated openings.')
+ return {limit:input.limit,excluded,priority,...(input.dataTrack===true?{dataTrack:true,allowUndated:input.allowUndated===true}:{}),...(input.analystDuties===true?{analystDuties:true}:{})}
 }
 export const permitted=(rules,list=supported)=>list.filter(c=>!rules.excluded.includes(c))
 

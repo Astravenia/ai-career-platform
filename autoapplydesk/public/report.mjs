@@ -6,7 +6,7 @@ export function listingNote(j,supported,now=Date.now()){
  if(j.caution)labels.push(j.caution)
  if(j.explore)labels.push('Outside saved role preferences')
  else if(j.related)labels.push(j.evidence?'Evidence found · discovery only':'Related title only')
- if(!j.dated||!j.published||j.published>now)labels.push('Posting date unverified')
+ if(!j.dated||!j.published||j.published>now)labels.push(j.fallback?'Undated backup · actual age unknown':'Posting date unverified')
  else if(!eligible(j,now))labels.push('Outside 7-day window')
  if(!supported.includes(j.company))labels.push('Apply on employer site')
  return labels.join(' · ')||'Form check available'

@@ -71,7 +71,9 @@ export async function processAccount(db,id,trigger){
    const pending=await one(db,`SELECT count(*) n FROM applications j WHERE j.uid=? AND j.created>=? AND j.pdf=? AND j.company IN(SELECT value FROM json_each(?)) AND (j.status IN ('queued','filling') OR (j.status='review' AND j.detail=? AND NOT EXISTS (SELECT 1 FROM dispatches WHERE app=j.id))) AND ${liveGate(true)}`,id,Math.max(permit.since,now-DAY),a.current_pdf,permit.companies,newMatch,...liveArgs(true,now))
    const remaining=Math.max(0,permit.limit_n-taken.n-pending.n)
    const ready=hit.filter(j=>selected.has(j.company)&&j.timely&&compatible.has(j.company))
+   const extra=hit.filter(j=>selected.has(j.company)&&j.fallback&&compatible.has(j.company))
    jobs=ready.slice(0,remaining)
+   if(jobs.length<remaining)jobs.push(...extra.slice(0,remaining-jobs.length))
    // Keep untimely or unsupported recommendations in Jobs. Never create
    // review records merely to fill a shortfall in an automatic run.
   }
@@ -82,7 +84,7 @@ export async function processAccount(db,id,trigger){
    const dated=hit.filter(j=>eligible(j,now))
    const inScope=dated.filter(j=>approved.has(j.company)&&compatible.has(j.company))
    const cautions=inScope.filter(j=>j.caution)
-   supply=' · '+hit.length+' role matches · '+dated.length+' under 7 days · '+inScope.length+' in scope · '+cautions.length+' flagged by requirements · '+inScope.filter(j=>j.dutyMatch).length+' matched by duties'
+   supply=' · '+hit.length+' role matches · '+dated.length+' under 7 days · '+inScope.length+' in scope · '+cautions.length+' flagged by requirements · '+inScope.filter(j=>j.dutyMatch).length+' matched by duties'+(p.filters?.dataTrack?' · '+jobs.filter(j=>j.fallback).length+' undated selections':'')
   }
   if(jobs.length){
    const changes=await db.batch(jobs.map(j=>record(db,a,j,'review',provider(j.id.split(':')[0]),newMatch,null,uuid(),true)));

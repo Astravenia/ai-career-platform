@@ -96,7 +96,11 @@ export async function recommendations(db,a,skills,now=Date.now(),mode="strict"){
   selected.set(j.company,siblings)
   const board=j.id.split(':')[0]
   const focus=boardSizes.has(board)?boardSizes.get(board)>0&&boardSizes.get(board)<=50:smallBoard(board)
-  keep.push({...j,focus,shown:past.length?Math.min(...past.map(v=>v.shown)):null,timely:!j.related&&!j.explore&&!j.caution&&eligible(j,now)})
+  // First seen limits unverified openings. Never label it as publication.
+  const fallback=!!(prefs.filters?.allowUndated===true&&j.inTrack&&!j.related&&!j.explore&&!j.caution&&
+   j.published==null&&!j.dated&&j.first_seen>now-AUTO_DAYS*DAY&&j.first_seen<=now&&
+   (j.edited==null||j.edited>now-AUTO_DAYS*DAY&&j.edited<=now))
+  keep.push({...j,focus,fallback,shown:past.length?Math.min(...past.map(v=>v.shown)):null,timely:!j.related&&!j.explore&&!j.caution&&eligible(j,now)})
  }
  return keep
 }
@@ -110,11 +114,17 @@ export const duplicateSQL=`(x.job=y.id OR (x.company=y.company AND (
 export const notSkipped=(owner='accounts.id')=>`NOT EXISTS(SELECT 1 FROM recommendation_views v JOIN posting_meta h ON h.id=v.job WHERE v.uid=${owner} AND v.skipped=1 AND h.company=y.company AND (h.id=y.id OR h.opening=y.opening OR h.req=y.req OR ${sameRole('h','y')} OR (h.fingerprint=y.fingerprint AND h.fingerprint<>'')))`
 export const recordGuard=` AND EXISTS(SELECT 1 FROM posting_meta y JOIN jobs b ON b.id=y.id WHERE y.id=? AND b.seen>? AND coalesce(y.published,y.first_seen)>? AND ${notSkipped()} AND NOT EXISTS(SELECT 1 FROM applications x LEFT JOIN posting_meta m ON m.id=x.job WHERE x.uid=accounts.id AND ${duplicateSQL}))`
 // Check age, availability, and prior attempts again while holding the final D1 write lock.
+// Recheck grant flags and age in the same write as the final send claim.
+const scheduledAge=`((y.dated=1 AND y.published>? AND y.published<=?) OR
+ (y.dated=0 AND y.published IS NULL AND y.first_seen>? AND y.first_seen<=?
+  AND (y.edited IS NULL OR (y.edited>? AND y.edited<=?))
+  AND EXISTS(SELECT 1 FROM accounts g WHERE g.id=j.uid AND json_type(g.prefs,'$.filters.dataTrack')='true'
+   AND json_type(g.prefs,'$.filters.allowUndated')='true' AND json_extract(g.prefs,'$.level')='graduate')))`
 export function liveGate(auto){
- return `EXISTS(SELECT 1 FROM posting_meta y JOIN jobs b ON b.id=y.id WHERE y.id=j.job AND b.seen>? AND b.company=j.company AND b.title=j.title AND b.location=j.location AND ${notSkipped('j.uid')} AND ${auto?'y.dated=1 AND y.published>? AND y.published<=?':'coalesce(y.published,y.first_seen)>?'} AND NOT EXISTS(
+ return `EXISTS(SELECT 1 FROM posting_meta y JOIN jobs b ON b.id=y.id WHERE y.id=j.job AND b.seen>? AND b.company=j.company AND b.title=j.title AND b.location=j.location AND ${notSkipped('j.uid')} AND ${auto?scheduledAge:'coalesce(y.published,y.first_seen)>?'} AND NOT EXISTS(
  SELECT 1 FROM applications x LEFT JOIN posting_meta m ON m.id=x.job LEFT JOIN dispatches z ON z.app=x.id
  WHERE x.uid=j.uid AND x.id<>j.id AND ${duplicateSQL}
  AND (x.status<>'review' OR z.stage IN ('sending','submitted','uncertain') OR x.created<j.created OR (x.created=j.created AND x.id<j.id))))`
 }
-export const liveArgs=(auto,t)=>[t-DAY,t-(auto?AUTO_DAYS:MAX_DAYS)*DAY,...(auto?[t]:[])]
+export const liveArgs=(auto,t)=>[t-DAY,t-(auto?AUTO_DAYS:MAX_DAYS)*DAY,...(auto?[t,t-AUTO_DAYS*DAY,t,t-AUTO_DAYS*DAY,t]:[])]
 
