@@ -1,5 +1,5 @@
 import {analystTitle,duties} from '../public/duties.mjs'
-import {compatibleCompanies,sources,smallBoard} from '../public/catalog.mjs'
+import {compatibleCompanies,sources,smallBoard,provider} from '../public/catalog.mjs'
 import {DAY,eligible} from '../public/freshness.mjs'
 import {description} from './descriptions.mjs'
 import {constraints} from './hosted.mjs'
@@ -84,6 +84,32 @@ export async function enrichRecent(db,now,read=description){
  }))
  return {checked,positive}
 }
+// Fill spare public-refresh slots only. No account or permit is needed.
+// A short queue of undated US data roles gets priority over broad searches.
+export async function missingWorkdayBoards(db,now,slots){
+ if(slots<1)return []
+ const rows=await all(db,`WITH undated AS (
+  SELECT substr(j.id,1,instr(j.id,':')-1) board,j.title,m.first_seen
+  FROM posting_meta m INDEXED BY by_publish22 JOIN jobs j ON j.id=m.id
+  WHERE m.published IS NULL AND m.dated=0 AND j.seen>? AND j.seen<=?
+  AND j.url LIKE 'https://%.myworkdayjobs.com/%' AND m.first_seen<=?
+  AND (j.title LIKE '%analyst%' OR j.title LIKE '%data scien%')
+ ) SELECT u.* FROM undated u LEFT JOIN meta a ON a.k='wd-refresh:'||u.board
+ LEFT JOIN meta b ON b.k=u.board
+ WHERE coalesce(a.v,0)<? AND coalesce(b.v,0)<? ORDER BY
+ (u.title LIKE '%data analyst%') DESC, u.first_seen DESC, u.board`,
+ now-DAY,now,now,now-6*hour,now-hour)
+ const boards=new Set()
+ for(const row of rows){
+  if(!target(row)||!Object.hasOwn(sources,row.board)||provider(row.board)!=='workday')continue
+  boards.add(row.board)
+  if(boards.size>=Math.min(3,slots))break
+ }
+ if(!boards.size)return []
+ const claimed=await all(db,`INSERT INTO meta(k,v) SELECT 'wd-refresh:'||value,? FROM json_each(?) WHERE 1
+ ON CONFLICT(k) DO UPDATE SET v=excluded.v WHERE meta.v<? RETURNING k`,now,JSON.stringify([...boards]),now-6*hour)
+ return claimed.map(r=>r.k.slice('wd-refresh:'.length))
+}
 // Additional queue messages read only public career pages. Slot claim makes
 // duplicated deliveries harmless. No resume, answers or account ID is required.
 export async function runSupply(env,slot,now=Date.now(),read=description,scan=refresh){
@@ -93,6 +119,7 @@ export async function runSupply(env,slot,now=Date.now(),read=description,scan=re
  if(!lock.meta.changes)return
  if(!await one(db,"SELECT 1 FROM meta WHERE k='focus22-at' AND v>?",now-15*60000))await indexHot(db,now)
  const due=await hotBoards(db,now)
+ if(due.length<6&&slot%5===0)due.push(...await missingWorkdayBoards(db,now,6-due.length))
  const readings=await enrichRecent(db,now,read)
  let refreshed=0
  const lane=async()=>{while(due.length){const key=due.shift();try{await scan(db,key);refreshed++}catch{}}}

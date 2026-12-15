@@ -45,7 +45,16 @@ export function recency(j,now=Date.now()){
 export function byFreshness(a,b,now){
  return recency(a,now)-recency(b,now)||Number(b.priority)-Number(a.priority)||b.score-a.score||(b.published||0)-(a.published||0)||a.id.localeCompare(b.id)
 }
+// Workday only verifies the calendar day. The stored instant is a
+// conservative lower bound, never the local time displayed to a student.
+export const workdayListing=j=>/^https:\/\/[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com\//i.test(j.url||'')
+export function calendarDate(j){
+ if(!j.dated||!Number.isFinite(j.published)||j.published<=0)return ''
+ return new Date(j.published+(workdayListing(j)?14*3600000:0)).toISOString().slice(0,10)
+}
 export function dateLabel(j,now=Date.now()){
+ if(workdayListing(j)&&j.dated&&j.published>0)return 'Posted '+calendarDate(j)+' · Workday · time unknown'
+ if(!j.published&&j.first_seen>now-DAY&&j.first_seen<=now)return 'Found in the last 24h · posting date unavailable'
  if(!j.published)return 'Posting date unavailable'
  if(j.url?.startsWith('https://jobs.lever.co/'))return !j.dated?'Posting date unverified':recency(j,now)===0?'Posted in the last 24h':eligible(j,now)?'Verified within 7 days':'Outside verified 7-day window'
  const days=Math.floor((now-j.published)/DAY)

@@ -5,9 +5,9 @@ import {readResume,showDraft,printDraft} from './tailor.mjs'
 import {reviewSummary,report,weeklyCSV,listingNote,reason} from './report.mjs'
 import {totals,onHold,recordState} from './progress.mjs'
 import {provider} from './catalog.mjs'
-import {searchJobs} from './discovery.mjs'
+import {searchJobs,recentDataJobs,dateMatches} from './discovery.mjs'
 import {sources,dataTrack} from './match.mjs'
-import {dateLabel,eligible} from './freshness.mjs'
+import {dateLabel,eligible,calendarDate,workdayListing} from './freshness.mjs'
 import {policy,permitted,maxAuto,companyNames,supported} from './policy.mjs';
 import {roles,skills} from './match.mjs';
 const $=id=>document.getElementById(id),app=$('app'),modal=$('modal');
@@ -68,7 +68,7 @@ function rowReason(j){
  return reason(j,permitView)
 }
 function item(j,recs=false){
- return '<div class="entry"'+(recs?' data-posting="'+esc(j.id)+'"':'')+'><div class="company"><span class="tile '+esc(j.company.toLowerCase().split(' ')[0])+'">'+esc(j.company[0])+'</span><div><strong>'+esc(j.title)+'</strong><span class="mini">'+esc(j.company)+' · '+esc(j.location)+'</span>'+(j.channel==='sandbox'?'':'<span class="mini posted">'+esc(dateLabel(j))+(recs?' · '+esc(listingNote(j,supported)):j.status==='review'?' · '+esc(rowReason(j)):'')+'</span>')+(recs?'<span class="mini">'+esc(j.reason)+'</span>':'')+'</div></div><div class="actions">'+(recs?'<span class="pill">'+(j.explore?'Explore':j.score+' fit')+'</span>':tag(j))+btn('Details →',recs?'job':'detail','textlink subtle',j.id)+'</div></div>'
+ return '<div class="entry"'+(recs?' data-posting="'+esc(j.id)+'"':'')+'><div class="company"><span class="tile '+esc(j.company.toLowerCase().split(' ')[0])+'">'+esc(j.company[0])+'</span><div><strong>'+esc(j.title)+'</strong><span class="mini">'+esc(j.company)+' · '+esc(j.location)+'</span>'+(j.channel==='sandbox'?'':'<span class="mini posted">'+esc(dateLabel(j))+(recs?' · '+esc(listingNote(j,supported)):j.status==='review'?' · '+esc(rowReason(j)):'')+'</span>')+(recs?'<span class="mini">'+esc(j.reason)+'</span>':'')+'</div></div><div class="actions">'+(recs?'<span class="pill">'+(j.explore?'Explore':j.score+' fit')+'</span>':tag(j))+(recs?employerLink(j):'')+btn('Details →',recs?'job':'detail','textlink subtle',j.id)+'</div></div>'
 }
 function empty(h,p,act,label){return '<div class="empty"><h3>'+h+'</h3><p>'+p+'</p>'+(act?btn(label,act):'')+'</div>'}
 function schedule(){
@@ -201,6 +201,24 @@ function heldChecks(jobs){
  if(!stopped.length)return ''
  return '<section class="panel block"><div class="row"><h2>Held after check · '+stopped.length+'</h2>'+(demo||data.managed?'':btn('Refresh reasons','refresh-holds','textlink'))+btn('View holds','held-list','textlink')+'</div><p class="mini">No confirmed submission. The search continues while slots are available.</p><div class="list">'+stopped.slice(0,4).map(j=>item(j)).join('')+'</div></section>'
 }
+function recentPool(){
+ return recentDataJobs(data.recs||[],data.previous||[])
+}
+function employerLink(j){
+ if(demo||data.managed||!j.url||j.status||j.stage||j.receiptAt)return ''
+ const board=j.id.split(':')[0]
+ if(!Object.hasOwn(sources,board)||!['workday','smartrecruiters'].includes(provider(board))||!/^https:\/\//i.test(j.url))return ''
+ return '<a href="'+esc(pathToForm(j))+'" class="textlink" target="_blank" rel="noopener noreferrer">Employer site ↗</a>'
+}
+function opportunities(){
+ const now=Date.now()
+ const matches=recentDataJobs(data.recs||[],data.previous||[],now).filter(j=>data.current&&data.profile&&!j.explore&&!j.related&&!j.caution)
+ const week=searchJobs(matches,{days:'7',order:'opportunity'},now)
+ const daily=week.filter(j=>dateMatches(j,'1',now)).length
+ const rows=week.slice(0,3).map(j=>'<div class="entry"><div><strong>'+esc(j.title)+'</strong><p class="mini">'+esc(j.company)+' · '+esc(j.location)+'</p><p class="mini posted">'+esc(dateLabel(j,now))+'</p></div><div class="actions">'+employerLink(j)+btn('Details →','fresh-job','textlink',j.id)+'</div></div>').join('')
+ const sub=data.current&&data.profile?daily+' in 24 hours · '+week.length+' in 7 days matching your profile. Includes employer-site applications.':'Browse data roles across employers without a resume or auto-apply.'
+ return '<section class="panel block opportunities"><div class="row"><h2>Fresh data jobs</h2>'+btn('Explore data jobs →','fresh-list','btn primary')+'</div><p class="mini">'+sub+'</p>'+(rows?'<div class="list">'+rows+'</div>':'')+'</section>'
+}
 function overview(){
  const jobs=data.apps.filter(j=>j.channel!=='sandbox');
  const count=totals(jobs)
@@ -213,7 +231,7 @@ function overview(){
  (!data.managed&&(!data.current||!data.profile)?'<div class="notice"><b>Get started</b>　1. Upload PDF　 →　2. Save reusable answers　 →　3. Connect Gmail　 →　4. Enable auto-apply</div>':'')+
  (data.permit&&data.mailbox?.state!=='linked'?'<div class="notice">Mailbox unavailable. Sending is blocked until the connection is restored. Review your authorization after reconnecting.</div>':'')+
  (data.profile&&!data.profile.sponsorNow?'<div class="notice">Save recurring answers once for future applications. '+btn('Complete profile','Settings','textlink')+'</div>':'')+
- '<div class="stats panel">'+stats.map(([s,n])=>'<div class="stat">'+s+'<strong>'+n+'</strong></div>').join('')+'</div><p class="mini statusnote">All time · '+count.site+' confirmed on site. '+count.saved+' saved without a completed check. Only stopped checks count as holds. Email confirmations may overlap. Tests and unverified self-reports are excluded.</p>'+progress+handoffPanel(jobs)+noticeInbox()+controls()+heldChecks(jobs)+weekly()+'<div class="columns"><div class="panel block chartbox"><h2>Jobs added</h2><p>Last 7 days · test runs excluded</p><div class="chart">'+bars+'</div></div>'+schedule()+'</div><div class="panel block"><div class="row"><h2>Recent applications</h2>'+btn('View all →','Applications','textlink')+'</div><div class="list">'+(data.apps.slice(0,5).map(x=>item(x)).join('')||empty('No records yet','Jobs you save or add through scheduled search will appear here.',data.current&&data.profile?'Jobs':'','Browse jobs'))+'</div></div>'
+ opportunities()+'<div class="stats panel">'+stats.map(([s,n])=>'<div class="stat">'+s+'<strong>'+n+'</strong></div>').join('')+'</div><p class="mini statusnote">All time · '+count.site+' confirmed on site. '+count.saved+' saved without a completed check. Only stopped checks count as holds. Email confirmations may overlap. Tests and unverified self-reports are excluded.</p>'+progress+handoffPanel(jobs)+noticeInbox()+controls()+heldChecks(jobs)+weekly()+'<div class="columns"><div class="panel block chartbox"><h2>Jobs added</h2><p>Last 7 days · test runs excluded</p><div class="chart">'+bars+'</div></div>'+schedule()+'</div><div class="panel block"><div class="row"><h2>Recent applications</h2>'+btn('View all →','Applications','textlink')+'</div><div class="list">'+(data.apps.slice(0,5).map(x=>item(x)).join('')||empty('No records yet','Jobs you save or add through scheduled search will appear here.',data.current&&data.profile?'Jobs':'','Browse jobs'))+'</div></div>'
 }
 function resumes(){
  const current=data.files.find(f=>f.id===data.current)
@@ -331,24 +349,25 @@ function jobs(){
  const boards=Object.keys(sources)
  const sync=data.meta['boards-at']
  const fresh=sync>Date.now()-3600000?data.meta['boards-count']:null
- const tabs=[['new-list','For you'],['all-list','All new jobs'],['seen-list','Previously viewed']]
+ const tabs=[['fresh-list','Fresh data jobs'],['new-list','For you'],['all-list','All new jobs'],['seen-list','Previously viewed']]
  const select=(name,label,choices)=>'<select name="'+name+'" aria-label="'+label+'">'+choices.map(([value,title])=>'<option value="'+esc(value)+'" '+(value===filters[name]?'selected':'')+'>'+esc(title)+'</option>').join('')+'</select>'
  const toggle=(name,label)=>'<label><input type="checkbox" name="'+name+'" '+(filters[name]?'checked':'')+'>'+label+'</label>'
  const coverage=demo?'Sample results':fresh==null?boards.length+' listed sources · Scheduler '+nice(data.meta.tick):fresh+' of '+boards.length+' job boards synced in the past day · Measured '+nice(sync)
  return '<section class="panel block discovery"><div class="row"><h2>Find openings</h2><span class="mini">'+esc(coverage)+' · <a href="/sources.txt" target="_blank" rel="noopener">Sources</a></span></div>'+
   '<div class="actions job-tabs">'+tabs.map(([id,label])=>btn(label,id,id===jobScope?'btn primary':'btn')).join('')+'</div>'+
+  (jobScope==='fresh-list'?'<div class="actions job-tabs">'+[['1','Past 24 hours'],['calendar','Today &amp; yesterday'],['7','Past 7 days'],['found','Newly found · undated']].map(([k,label])=>btn(label,'fresh-window',filters.days===k?'btn primary':'btn',k)).join('')+'</div><p class="mini">Includes previously viewed roles and employer sites. Workday dates have no exact time. Today and yesterday use UTC. First seen refers to discovery, not publication.</p>':'')+
   '<form id="job-search" role="search"><div class="job-query">'+
   '<input name="query" type="search" aria-label="Job title or company" placeholder="Job title or company, e.g. Product Analyst" value="'+esc(filters.query)+'">'+
   '<input name="location" type="search" aria-label="Location" placeholder="City or state" value="'+esc(filters.location)+'"></div>'+
   '<div class="job-options">'+select('role','Job family',[['','All job families'],...roles.map(r=>[r,r])])+
-  select('days','Date posted',[['','Any posting date'],['1','Past 24 hours'],['3','Past 3 days'],['7','Past week'],['30','Past 30 days']])+
+  select('days','Date posted',[['','Any posting date'],['1','Past 24 hours'],['calendar','Today & yesterday'],['found','Undated · found in 24h'],['3','Past 3 days'],['7','Past week'],['30','Past 30 days']])+
   select('level','Level in title',[['','All levels'],['intern','Internship'],['entry','Early career'],['senior','Senior & lead'],['other','Level unspecified']])+
-  select('order','Sort by',[[ '',historyMode?'Recently viewed':'Company mix'],['newest','Newest first'],['fit','Best fit']])+'</div>'+
-  '<div class="actions job-toggles">'+toggle('remote','Remote')+toggle('duties','Analyst duties in description')+toggle('focus','Smaller job boards · ≤50 openings')+btn('Clear filters','clear-search','textlink')+'</div></form>'+
+  select('order','Sort by',[[ '',historyMode?'Recently viewed':'Company mix'],['opportunity','Freshness & fit'],['newest','Newest first'],['fit','Best fit']])+'</div>'+
+  '<div class="actions job-toggles">'+toggle('noSenior','Hide senior titles')+toggle('remote','Remote')+toggle('duties','Analyst duties in description')+toggle('focus','Smaller job boards · ≤50 openings')+btn('Clear filters','clear-search','textlink')+'</div></form>'+
   '<div id="job-summary" class="mini" aria-live="polite"></div><div class="list" id="job-results"></div><div id="job-next"></div></section>'
 }
 function showResults(){
- const pool=historyMode?data.previous||[]:jobScope==='all-list'?data.recs:data.recs.filter(j=>!j.explore)
+ const pool=jobScope==='fresh-list'?recentPool():historyMode?data.previous||[]:jobScope==='all-list'?data.recs:data.recs.filter(j=>!j.explore)
  const rows=searchJobs(pool,{...filters,order:filters.order||(historyMode?'viewed':'')})
  const displayed=rows.slice(0,pageSize)
  const companies=new Set(rows.map(j=>j.company))
@@ -367,6 +386,7 @@ function bindSearch(){
  form.onsubmit=e=>e.preventDefault()
  form.oninput=()=>{
   filters=Object.fromEntries(new FormData(form))
+  for(const b of document.querySelectorAll('[data-do="fresh-window"]'))b.classList.toggle('primary',b.dataset.id===filters.days)
   pageSize=24
   showResults()
  }
@@ -374,7 +394,7 @@ function bindSearch(){
 }
 function observeJobs(){
  watchRows?.disconnect()
- if(demo||page!=='Jobs'||historyMode)return
+ if(demo||page!=='Jobs'||historyMode||jobScope==='fresh-list')return
  const pending=new Set()
  let timer
  const flush=()=>{
@@ -488,7 +508,7 @@ async function tailorResume(id){
  $('print20').onclick=()=>{const text=$('draft20').value;if(text.trim()){modal.close();printDraft(text)}}
 }
 function download(){
- const rows=[['Company','Role','Location','Status','Source','Resume','Job URL','Posted (UTC)','Added (UTC)','Updated (UTC)','Receipt','Site confirmed','Email confirmed (UTC)','Held after check','Dispatch stage','Mode','Email outcome','Outcome (UTC)','Reason'],...data.apps.filter(a=>!filter||recordState(a)===filter).map(a=>[a.company,a.title,a.location,names[recordState(a)],a.channel,data.files.find(f=>f.id===a.pdf)?.filename||'Resume deleted',a.url,a.published?new Date(a.published).toISOString():'',new Date(a.created).toISOString(),new Date(a.updated).toISOString(),a.receipt,a.stage==='submitted'||a.status==='submitted'?'Yes':'',a.receiptAt?new Date(a.receiptAt).toISOString():'',onHold(a)?'Yes':'',a.stage,a.mode,a.outcome,a.outcomeAt?new Date(a.outcomeAt).toISOString():'',rowReason(a)])];
+ const rows=[['Company','Role','Location','Status','Source','Resume','Job URL','Posted (UTC bound or Workday calendar day)','Added (UTC)','Updated (UTC)','Receipt','Site confirmed','Email confirmed (UTC)','Held after check','Dispatch stage','Mode','Email outcome','Outcome (UTC)','Reason'],...data.apps.filter(a=>!filter||recordState(a)===filter).map(a=>[a.company,a.title,a.location,names[recordState(a)],a.channel,data.files.find(f=>f.id===a.pdf)?.filename||'Resume deleted',a.url,workdayListing(a)?calendarDate(a):a.published?new Date(a.published).toISOString():'',new Date(a.created).toISOString(),new Date(a.updated).toISOString(),a.receipt,a.stage==='submitted'||a.status==='submitted'?'Yes':'',a.receiptAt?new Date(a.receiptAt).toISOString():'',onHold(a)?'Yes':'',a.stage,a.mode,a.outcome,a.outcomeAt?new Date(a.outcomeAt).toISOString():'',rowReason(a)])];
  const href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(x=>{let v=String(x||'');return '"'+(/^\s*[=+@-]/.test(v)?"'":'')+v.replaceAll('"','""')+'"'}).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
  const a=document.createElement('a');a.href=href;a.download=demo?'Sample-applications.csv':'AutoApplyDesk-applications.csv';a.click();setTimeout(()=>URL.revokeObjectURL(href),5000)
 }
@@ -546,7 +566,9 @@ document.addEventListener('click',async e=>{
   if(card)card.open=true
   $('savedAnswers').scrollIntoView({block:'start'});return
  }
- if(act in screens||['new-list','seen-list','all-list'].includes(act))returnApplication=null
+ if(act==='fresh-window'){filters.days=id;pageSize=24;render();return}
+ if(act==='fresh-job'){const j=recentPool().find(x=>x.id===id);if(j)details(j,true);return}
+ if(act in screens||['fresh-list','new-list','seen-list','all-list'].includes(act))returnApplication=null
  if(act==='close'){modal.close();return}
  if(act==='exit'){if(!demo)await api('logout',{});location.replace('/desk');return}
  if(act==='refresh-holds'&&!demo&&!data.managed){
@@ -585,17 +607,20 @@ document.addEventListener('click',async e=>{
  if(act==='held-list'){page='Applications';filter='review';render();$('filter')?.scrollIntoView({block:'center'});return}
  if(act==='clear-search'){filters={};pageSize=24;render();return}
  if(act==='more-jobs'){pageSize+=24;showResults();return}
- if(['Jobs','all-list','seen-list','new-list'].includes(act)){
+ if(['Jobs','all-list','seen-list','new-list','fresh-list'].includes(act)){
+  if(act==='fresh-list')filters={days:'7',order:'opportunity',noSenior:data.profile?.level!=='experienced'}
+  else if(jobScope==='fresh-list')filters={}
   jobScope=act==='Jobs'?(data.profile&&data.current?'new-list':'all-list'):act
   pageSize=24
   if(act==='Jobs')filters={}
   historyMode=act==='seen-list';page='Jobs'
-  if(act==='Jobs')window.scrollTo(0,0)
+  if(act==='Jobs'||act==='fresh-list')window.scrollTo(0,0)
   if(demo||(act!=='Jobs'&&act!=='seen-list'&&data.browsing))render();else await load(page).catch(e=>notify(e.message))
   return
  }
  if(act in screens){page=act;filter='';if(!demo&&page==='Overview'){window.scrollTo(0,0);load(page).catch(e=>notify(e.message));return}render();window.scrollTo(0,0);if(!demo&&!['Settings','Resumes','Overview'].includes(page))load(page).catch(e=>notify(e.message));return}
- if(act==='job'||act==='detail')return details((act==='job'?(historyMode?data.previous:data.recs):data.apps).find(x=>x.id===id),act==='job');
+ if(act==='job'&&jobScope==='fresh-list'&&!demo)api('views',{jobs:[id]}).catch(()=>notify('View history did not sync.'))
+ if(act==='job'||act==='detail')return details((act==='job'?(jobScope==='fresh-list'?recentPool():historyMode?data.previous:data.recs):data.apps).find(x=>x.id===id),act==='job');
  if(act==='csv')return download();
  if(act==='weekly'){
   const r=report(data.apps,data.permit),a=document.createElement('a')
