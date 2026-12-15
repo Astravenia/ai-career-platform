@@ -18,6 +18,8 @@ const notes={
  paused:'Permission was paused or changed. Nothing was submitted.',
  verification:'Employer verification required. Complete this on the employer site.',
  unverified:'One or more fields could not be verified. Finish the form yourself.',
+ ashbyQuestion:'Review additional questions or choices on the Ashby application.',
+ ashbyProfile:'Check missing required profile details on the Ashby application.',
  layout:'Unsupported form. Finish the form on the employer site.',
  timeout:'The form timed out before submission. Review it on the employer site.'
 }

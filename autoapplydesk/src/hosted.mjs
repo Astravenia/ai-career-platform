@@ -1,3 +1,4 @@
+import {sendPanel} from './ashby-panel.mjs'
 import {provider,upstreamSlug,sources,validJobKey,compatibleCompanies} from '../public/catalog.mjs'
 import {verifyLeverDate} from './lever-date.mjs'
 import {normalizeFeed} from './feeds.mjs'
@@ -74,7 +75,9 @@ export async function hostedPlan(job,p,request=fetch){
 export async function sendHosted(page,plan,title,bytes,guard,commit,safe){
  const res=await page.goto(plan.url,{waitUntil:'domcontentloaded',timeout:12500})
  if(!res?.ok()||!safe())throw Error('changed')
- await page.waitForSelector('form input[type=file]',{timeout:7000})
+ const panel='[role=tabpanel]#form[aria-labelledby=job-application-form] input[type=file]#_systemfield_resume'
+ await page.waitForSelector(plan.kind==='ashby'?'form input[type=file],'+panel:'form input[type=file]',{timeout:7000})
+ if(plan.kind==='ashby'&&await page.evaluate(sel=>!!document.querySelector(sel)&&!document.querySelector(sel).form,panel))return sendPanel(page,plan,title,bytes,guard,commit,safe)
  const values=Object.fromEntries(plan.fields.map(f=>[f.name,f.value]))
  const inspect=async phase=>{
   if(!safe()||(phase!=='send'&&!await guard()))throw Error('paused')

@@ -6,8 +6,14 @@ export function hasDeclaration(content,approved=[]){
  for(const label of approved)if(label)text=text.replace(normalize(label),' ')
  return /\bi (?:hereby |explicitly )?(?:acknowledge|certify|attest|consent|agree|confirm that i (?:have )?read|have read)\b|\bby (?:clicking|applying|submitting|sending|completing|continuing|selecting)\b.{0,220}\b(?:agree|accept|consent|certify|authorize|acknowledge|have read|attest)\b|\b(?:must|required to) (?:read and |review and )?(?:agree to|accept|acknowledge|consent to)\b.{0,100}\b(?:terms|policy|privacy|notice|processing)\b/i.test(text)
 }
-export async function checkPage(page,fields=[]){
- const text=await page.evaluate(()=>document.body.innerText)
+export async function checkPage(page,fields=[],panel=false){
+ // Adjacent text blocks can run together when read from the page root.
+ // Inspect the visible prompts separately too, including newly added prose.
+ const text=panel?await page.evaluate(()=>[
+  document.body.innerText,
+  ...[...document.querySelectorAll('#form p,#form span,#form label,#form li,#form legend,#form [role=note],#form div')].filter(e=>e.getClientRects().length&&e.childElementCount<2).map(e=>e.innerText)
+ ].join('\n').trim()):await page.evaluate(()=>document.body.innerText)
  const labels=fields.filter(f=>f.value&&(f.notice||f.policyLink||f.type==='privacy')).map(f=>f.label)
  if(!text||hasDeclaration(text,labels))throw Error('declaration')
+ if(panel)return text
 }
