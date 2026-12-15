@@ -420,3 +420,31 @@ test('Expired Lever listings leave both recheck slots for visible jobs without r
  assert.ok(calls.includes(1))
  assert.equal((await db.prepare('SELECT count(*) n FROM applications').bind().first()).n,0)
 })
+
+test('Lever first pass uses the two detail slots on recent hints but only counts verified publication',async t=>{
+ const db=await fixture(t)
+ const board=Object.keys(sources).find(b=>provider(b)==='lever')
+ const rows=['Data Analyst','Business Analyst','Senior Data Scientist','Senior Software Engineer'].map((text,i)=>{
+  const id='21000000-0000-4000-b000-'+String(i+1).padStart(12,'0')
+  const hostedUrl='https://jobs.lever.co/'+upstreamSlug(board)+'/'+id
+  return {id,text,hostedUrl,applyUrl:hostedUrl+'/apply',country:'US',categories:{location:'Seattle'},createdAt:time-[60,40,8,11][i]*DAY}
+ })
+ const calls=[]
+ const request=async url=>{
+  if(url.startsWith('https://api.'))return Response.json(rows)
+  const i=rows.findIndex(r=>r.hostedUrl===url)
+  calls.push(i)
+  const doc={'@context':'https://schema.org','@type':'JobPosting',title:rows[i].text}
+  if(i!==3)doc.datePosted=new Date(time-[60,40,2][i]*DAY).toISOString()
+  return new Response('<meta property="og:url" content="'+url+'"><a href="'+url+'/apply">Apply</a><script type="application/ld+json">'+JSON.stringify(doc)+'</script>',{headers:{'content-type':'text/html'}})
+ }
+ await refresh(db,board,request,time)
+ assert.deepEqual(calls,[2,3])
+ const report=await inventory(db,time)
+ assert.deepEqual([report.openings,report.dated,report.week,report.day],[4,1,1,0])
+ await refresh(db,board,request,time+3600000)
+ assert.deepEqual(calls,[2,3,1,0])
+ const next=await inventory(db,time+3600000)
+ assert.deepEqual([next.openings,next.dated,next.week,next.day],[2,1,1,0])
+ assert.equal((await db.prepare('SELECT count(*) n FROM applications').bind().first()).n,0)
+})

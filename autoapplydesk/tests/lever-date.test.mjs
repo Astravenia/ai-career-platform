@@ -221,3 +221,46 @@ test('Lever skips only verified ages outside discovery and never extends the sev
  for(const invalid of [null,'bad',iso(now+1)])assert.equal(await run(invalid,at),1)
  for(const change of [{url:row(2).hostedUrl},{title:'Changed'},{loc:'Changed'},{checked:at+1}])assert.equal(await run(cutoff,at,change),1)
 })
+
+test('Lever orders unseen detail reads by day, week and discovery window without dating from creation',async()=>{
+ const rows=[1,2,3,4,5,6].map(fixture)
+ const ages=[30*DAY,7*DAY,DAY,DAY-1,7*DAY-1,30*DAY-1]
+ for(const [i,r] of rows.entries()){
+  r.createdAt=now-ages[i]
+  if(i>=3)r.text='Senior Software Engineer'
+ }
+ let history=[]
+ const calls=[]
+ const request=async url=>{
+  if(url.startsWith('https://api.'))return Response.json(rows)
+  calls.push(rows.findIndex(r=>r.hostedUrl===url))
+  return new Response(null,{status:503})
+ }
+ for(let i=0;i<3;i++){
+  const items=await fetchBoard(k,request,history,now)
+  assert.equal(items.length,6)
+  assert.ok(items.every(j=>j.first_published===null))
+  history=items.leverHistory
+ }
+ assert.deepEqual(calls,[3,2,4,1,5,0])
+})
+
+test('Lever rejects invalid creation hints and keeps title priority within the same age band',async()=>{
+ const rows=[1,2,3,4,5,6].map(fixture)
+ const hints=[now+1,String(now),NaN,now-10*DAY,now-11*DAY,now-9*DAY]
+ rows.forEach((r,i)=>{r.createdAt=hints[i]})
+ rows[3].text='Software Engineer'
+ rows[5].text='Senior Data Analyst'
+ const calls=[]
+ const request=async url=>{
+  if(url.startsWith('https://api.'))return Response.json(rows)
+  const i=rows.findIndex(r=>r.hostedUrl===url)
+  calls.push(i)
+  return html(markup(url,'2026-09-10',{title:rows[i].text}))
+ }
+ const items=await fetchBoard(k,request,[],now)
+ assert.deepEqual(calls,[4,3])
+ const jobs=enrich(k,items,now)
+ assert.equal(jobs.filter(j=>j.dated).length,2)
+ assert.ok(jobs.every(j=>!eligible(j,now)))
+})

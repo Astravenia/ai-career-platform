@@ -110,12 +110,15 @@ export async function dateLeverRows(board,items,raw,request,history,now){
   const hint=Number.isSafeInteger(row.createdAt)&&row.createdAt>0&&row.createdAt<=now?row.createdAt:0
   const junior=!/\b(?:sr|senior|staff|manager|director|principal|lead)\b/i.test(j.title)
   const data=analystTitle(j.title)||/\b(?:data analyst|data scientist|business analyst|machine learning engineer)\b/i.test(j.title)
-  const priority=4*Number(hint>now-AUTO_DAYS*DAY)+2*Number(junior)+Number(data)
-  due.push({j,key,row,checked,priority,hint})
+  // Spend scarce detail reads on likely recent openings. A creation
+  // hint only orders requests and never supplies a publication date.
+  const band=hint>now-DAY?0:hint>now-AUTO_DAYS*DAY?1:hint>now-MAX_DAYS*DAY?2:3
+  const priority=2*Number(junior)+Number(data)
+  due.push({j,key,row,checked,band,priority,hint})
  }
  // New candidates first. Rotate expired results and failed attempts by age
  // instead of allowing a high-ranked broken page to use every slot.
- due.sort((a,b)=>a.checked-b.checked||b.priority-a.priority||b.hint-a.hint||a.j.id.localeCompare(b.j.id))
+ due.sort((a,b)=>a.checked-b.checked||a.band-b.band||b.priority-a.priority||b.hint-a.hint||a.j.id.localeCompare(b.j.id))
  const updates=await Promise.all(due.slice(0,2).map(async ({j,key,row})=>{
   j.first_published=await verifyLeverDate(board,row,request,now)
   return {...key,checked:now,date:j.first_published}
