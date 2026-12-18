@@ -15,6 +15,11 @@ jobs:
       WRANGLER_SEND_METRICS: 'false'
       CI: 'true'
     steps:
+      - name: Check whether Cloudflare deployment is configured
+        env:
+          HAS_WORKERS_AUTH: ${{ secrets.CLOUDFLARE_API_TOKEN != '' || secrets.CF_API_TOKEN != '' }}
+        run: |
+          echo "Cloudflare deployment configured = $HAS_WORKERS_AUTH"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -22,7 +27,6 @@ jobs:
         with:
           node-version: '24'
       - name: Check public version and health without user sessions
-        continue-on-error: true
         run: |
           node --input-type=module <<'JS'
           for (const p of ['coverage','health','desk']) {
