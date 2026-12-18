@@ -44,6 +44,46 @@ jobs:
           python3 scripts/helper.py
           python3 scripts/release.py
           node_modules/.bin/wrangler deploy --dry-run
+      - name: Read database schema of last published release
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 214c2804cf108db467214ac2dce6147bc4dad42d
+          path: baseline
+          sparse-checkout: autoapplydesk/schema.sql
+          sparse-checkout-cone-mode: false
+      - name: Rehearse upgrade on a disposable 0.22.1+5 database
+        run: |
+          cat ../baseline/autoapplydesk/schema.sql > "$RUNNER_TEMP/before.sql"
+          cat >> "$RUNNER_TEMP/before.sql" <<'SQL'
+          INSERT INTO meta VALUES('schema-0221',1);
+          INSERT INTO accounts(id,login_hash,created,revision) VALUES('fixture-old','fixture-hash',1,17);
+          INSERT INTO pdfs VALUES('fixture-pdf','fixture-old','Prior.pdf','fixture-sha',X'010203',1,'[]');
+          INSERT INTO applications VALUES('fixture-record','fixture-old','fixture:1','fixture-pdf','Previous company','Business Analyst','Seattle','https://example.org',80,'interview','manual','previous notes',NULL,1,2);
+          SQL
+          node_modules/.bin/wrangler d1 execute autoapplydesk-beta --local --file "$RUNNER_TEMP/before.sql" >/dev/null
+          node_modules/.bin/wrangler dev --local --port 8792 >"$RUNNER_TEMP/upgrade.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config >/dev/null
+          node scripts/invite.mjs --local "$RUNNER_TEMP/upgrade-user" >/dev/null
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import assert from 'node:assert/strict'
+          import {execFileSync} from 'node:child_process'
+          const base='http://127.0.0.1:8792'
+          const res=await fetch(base+'/api/login',{method:'POST',headers:{Origin:base,'X-Desk':'1'},body:JSON.stringify({key:fs.readFileSync(process.env.RUNNER_TEMP+'/upgrade-user','utf8').trim()})})
+          assert.equal(res.status,200)
+          const cookie=res.headers.get('set-cookie').split(';')[0]
+          for(let i=0;i<2;i++)assert.equal((await fetch(base+'/api/desk',{headers:{cookie}})).status,200)
+          const sql="SELECT count(*) AS preserved FROM applications a JOIN accounts b ON b.id=a.uid JOIN pdfs p ON p.id=a.pdf WHERE b.id='fixture-old' AND b.revision=17 AND a.status='interview' AND a.detail='previous notes' AND hex(p.body)='010203' AND (SELECT count(*) FROM tracker_notes)=0 AND (SELECT count(*) FROM job_skills)=0 AND EXISTS(SELECT 1 FROM meta WHERE k='schema-0230')"
+          const out=execFileSync('node_modules/.bin/wrangler',['d1','execute','autoapplydesk-beta','--local','--command',sql,'--json'])
+          assert.equal(JSON.parse(out)[0].results[0].preserved,1)
+          console.log('Existing account, PDF and interview survived upgrade and second load')
+          JS
+          kill "$worker"
+          wait "$worker" || true
+          trap - EXIT
       - name: Exercise local Worker and disposable D1
         run: |
           npm run db:local
@@ -52,7 +92,7 @@ jobs:
           trap 'kill "$worker" || true' EXIT
           curl --retry 25 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config
           npm run test:local
-      - name: Run offline browser fixtures and sample tracker in Chromium
+      - name: Test PDF upload, recommendations and tracker in Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/check" --no-audit --no-fund jsdom@26.1.0 playwright@1.58.2
           export NODE_PATH="$RUNNER_TEMP/check/node_modules"
@@ -166,4 +206,64 @@ jobs:
               console.log('Authenticated tracker, stage changes, notes, external jobs, deduplication, CSV and persistence OK')
             }finally{await browser.close()}
           })().catch(err=>{console.error(err.stack);process.exitCode=1})
+          JS
+
+  public_forms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Scan isolated copies of public form HTML with synthetic data
+        working-directory: autoapplydesk
+        run: |
+          npm install --prefix "$RUNNER_TEMP/check" --no-audit --no-fund playwright@1.58.2
+          export NODE_PATH="$RUNNER_TEMP/check/node_modules"
+          export CHROMIUM_BIN="$(command -v google-chrome)"
+          node --input-type=module <<'JS'
+          import {createRequire} from 'node:module'
+          import {matchesTab,fillPage} from './workday-helper/apply.mjs'
+          import assert from 'node:assert/strict'
+          const {chromium}=createRequire(import.meta.url)('playwright')
+          const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN})
+          const read=async url=>{
+            const r=await fetch(url,{signal:AbortSignal.timeout(10000),redirect:'error'})
+            if(!r.ok)throw Error('HTTP '+r.status)
+            return r
+          }
+          const sample={first:'Test',last:'Student',name:'Test Student',email:'student@example.org',phone:'2025550101',linkedin:'https://example.org/profile'}
+          const targets=[
+            ['Greenhouse','https://boards-api.greenhouse.io/v1/boards/figma/jobs',j=>'https://job-boards.greenhouse.io/figma/jobs/'+j.jobs[0].id],
+            ['Lever','https://api.lever.co/v0/postings/spotify?mode=json&limit=1',j=>'https://jobs.lever.co/spotify/'+j[0].id+'/apply'],
+            ['Ashby','https://api.ashbyhq.com/posting-api/job-board/ramp',j=>'https://jobs.ashbyhq.com/ramp/'+j.jobs[0].id+'/application']
+          ]
+          let count=0
+          try{
+            for(const [site,feed,make] of targets){
+              let url,html
+              try{
+                url=make(await (await read(feed)).json())
+                const start=url.replace(/\/(apply|application)$/,'')
+                if(!matchesTab(url,{version:2,url:start}))throw Error('unsupported path')
+                html=await (await read(url)).text()
+              }catch(e){console.log(site,'unavailable',e.message.slice(0,60));continue}
+              const p=await browser.newPage({serviceWorkers:'block'})
+              await p.route('**/*',r=>r.request().url()===url&&r.request().isNavigationRequest()?r.fulfill({body:html,contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'none'; form-action 'none'; base-uri 'none'"}}):r.abort())
+              await p.goto(url)
+              const scan=await p.evaluate(fillPageWrapper(),{contact:sample,url,approved:[]})
+              assert.equal(scan.filled,0)
+              const approved=scan.choices.filter(c=>c.name!=='phone')
+              const after=await p.evaluate(fillPageWrapper(),{contact:sample,url,approved})
+              assert.equal(after.filled,approved.length)
+              if(after.filled)count++
+              console.log(site,'static HTML matched',scan.choices.map(c=>c.name).join(','),'selected',after.filled)
+              await p.close()
+            }
+          }finally{await browser.close()}
+          function fillPageWrapper(){return Function('return ({contact,url,approved}) => ('+fillPage.toString()+')({contact},url,approved)')()}
+          console.log('Supported HTML snapshots:',count)
           JS
