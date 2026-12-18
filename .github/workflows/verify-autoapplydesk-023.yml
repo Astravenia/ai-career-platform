@@ -5,12 +5,254 @@ on:
 permissions:
   contents: read
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: autoapplydesk
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI: 'true'
+    steps:
+      - name: Check whether Cloudflare deployment is configured
+        working-directory: .
+        env:
+          HAS_WORKERS_AUTH: ${{ secrets.CLOUDFLARE_API_TOKEN != '' || secrets.CF_API_TOKEN != '' }}
+        run: |
+          echo "Cloudflare deployment configured = $HAS_WORKERS_AUTH"
+      - uses: actions/checkout@v4
+        with:
+          ref: 55853b75207d06da4bdf7ff93f6d6f95f0d25042
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check public version and health without user sessions
+        run: |
+          node --input-type=module <<'JS'
+          for (const p of ['coverage','health','desk']) {
+            const res=await fetch('https://app.autoapplydesk.com/api/'+p,{redirect:'error',signal:AbortSignal.timeout(15000)})
+            if(p==='desk'){console.log('Anonymous status',res.status);if(res.status!==401)process.exitCode=1;continue}
+            const {version,status}=await res.json()
+            console.log(p,res.status,version||status)
+          }
+          JS
+      - name: Build and test without production credentials
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          python3 scripts/helper.py
+          python3 scripts/release.py
+          node_modules/.bin/wrangler deploy --dry-run
+      - name: Read database schema of last published release
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 214c2804cf108db467214ac2dce6147bc4dad42d
+          path: baseline
+          sparse-checkout: autoapplydesk/schema.sql
+          sparse-checkout-cone-mode: false
+      - name: Rehearse upgrade on a disposable 0.22.1+5 database
+        run: |
+          cat ../baseline/autoapplydesk/schema.sql > "$RUNNER_TEMP/before.sql"
+          cat >> "$RUNNER_TEMP/before.sql" <<'SQL'
+          INSERT INTO meta VALUES('schema-0221',1);
+          INSERT INTO accounts(id,login_hash,created,revision) VALUES('fixture-old','fixture-hash',1,17);
+          INSERT INTO pdfs VALUES('fixture-pdf','fixture-old','Prior.pdf','fixture-sha',X'010203',1,'[]');
+          INSERT INTO applications VALUES('fixture-record','fixture-old','fixture:1','fixture-pdf','Previous company','Business Analyst','Seattle','https://example.org',80,'interview','manual','previous notes',NULL,1,2);
+          SQL
+          node_modules/.bin/wrangler d1 execute autoapplydesk-beta --local --file "$RUNNER_TEMP/before.sql" >/dev/null
+          node_modules/.bin/wrangler dev --local --port 8792 >"$RUNNER_TEMP/upgrade.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config >/dev/null
+          node scripts/invite.mjs --local "$RUNNER_TEMP/upgrade-user" >/dev/null
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import assert from 'node:assert/strict'
+          import {execFileSync} from 'node:child_process'
+          const base='http://127.0.0.1:8792'
+          const res=await fetch(base+'/api/login',{method:'POST',headers:{Origin:base,'X-Desk':'1'},body:JSON.stringify({key:fs.readFileSync(process.env.RUNNER_TEMP+'/upgrade-user','utf8').trim()})})
+          assert.equal(res.status,200)
+          const cookie=res.headers.get('set-cookie').split(';')[0]
+          for(let i=0;i<2;i++)assert.equal((await fetch(base+'/api/desk',{headers:{cookie}})).status,200)
+          const sql="SELECT count(*) AS preserved FROM applications a JOIN accounts b ON b.id=a.uid JOIN pdfs p ON p.id=a.pdf WHERE b.id='fixture-old' AND b.revision=17 AND a.status='interview' AND a.detail='previous notes' AND hex(p.body)='010203' AND (SELECT count(*) FROM tracker_notes)=0 AND (SELECT count(*) FROM job_skills)=0 AND EXISTS(SELECT 1 FROM meta WHERE k='schema-0230')"
+          const out=execFileSync('node_modules/.bin/wrangler',['d1','execute','autoapplydesk-beta','--local','--command',sql,'--json'])
+          assert.equal(JSON.parse(out)[0].results[0].preserved,1)
+          console.log('Existing account, PDF and interview survived upgrade and second load')
+          JS
+          kill "$worker"
+          wait "$worker" || true
+          trap - EXIT
+      - name: Exercise local Worker and disposable D1
+        run: |
+          npm run db:local
+          node_modules/.bin/wrangler dev --local --test-scheduled --port 8792 >"$RUNNER_TEMP/desk.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" || true' EXIT
+          curl --retry 25 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config
+          npm run test:local
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import fs from 'node:fs'
+          const base='https://app.autoapplydesk.com'
+          const get=async url=>{
+            const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)})
+            assert.equal(r.status,200,url)
+            return r
+          }
+          const expected='0.23.0'
+          assert.equal(JSON.parse(fs.readFileSync('package.json')).version,expected)
+          assert.equal(JSON.parse(fs.readFileSync('workday-helper/manifest.json')).version,expected)
+          assert.ok(fs.readFileSync('src/worker.mjs','utf8').includes("version:'"+expected+"'"))
+          const live=(await (await get(base+'/api/coverage')).json()).version
+          const routes=[['https://autoapplydesk.com/','index.html'],[base+'/desk','desk.html'],[base+'/demo','demo.html'],[base+'/desk.mjs?v=230','desk.mjs'],[base+'/student.mjs','student.mjs'],[base+'/Workday-Helper.zip','Workday-Helper.zip']]
+          const version=await (await get('http://127.0.0.1:8792/api/coverage')).json()
+          assert.equal(version.version,expected)
+          for(const [url,path] of routes){
+            const {pathname,search}=new URL(url)
+            const target=(live===expected?url:'http://127.0.0.1:8792'+pathname+search)
+            const actual=Buffer.from(await (await get(target)).arrayBuffer())
+            assert.ok(actual.equals(fs.readFileSync('public/'+path)),path+' version mismatch')
+          }
+          const home=await (await get('https://autoapplydesk.com/')).text()
+          const desk=await (await get(base+'/desk')).text()
+          console.log('Production page markers',home.includes('Job search and application tracker for students'),desk.includes('desk.mjs?v=230'))
+          console.log(live===expected?'Production verified 0.23.0':'Candidate 0.23.0 verified locally. Live release remains '+live)
+          JS
+      - name: Test PDF upload, recommendations and tracker in Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/check" --no-audit --no-fund jsdom@26.1.0 playwright@1.58.2
+          export NODE_PATH="$RUNNER_TEMP/check/node_modules"
+          export CHROMIUM_BIN="$(command -v google-chrome)"
+          node --test tests/*.dom.mjs tests/refill.chromium.mjs
+          node scripts/invite.mjs --local "$RUNNER_TEMP/student" >/dev/null
+          node_modules/.bin/wrangler dev --local --port 8792 >"$RUNNER_TEMP/student.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config >/dev/null
+          node <<'JS'
+          const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('node:assert/strict')
+          ;(async()=>{
+            const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN})
+            try{
+              for(const width of [390,1366]){
+                const page=await browser.newPage({viewport:{width,height:900}})
+                const errors=[]
+                page.on('pageerror',e=>errors.push(e.message))
+                await page.route('**/*',async route=>{
+                  const u=new URL(route.request().url())
+                  if(u.origin!=='https://desk.test'||!/^\/[a-z0-9.-]+$/i.test(u.pathname))return route.abort()
+                  const path='public'+u.pathname
+                  if(!fs.existsSync(path))return route.abort()
+                  await route.fulfill({path,contentType:path.endsWith('.mjs')?'application/javascript':undefined})
+                })
+                await page.goto('https://desk.test/demo.html')
+                page.setDefaultTimeout(6500)
+                const act=key=>page.locator('[data-do="'+key+'"]').first().click()
+                await act('pick')
+                await page.locator('#demo-fill summary').click()
+                await act('try-fill')
+                assert.equal(await page.locator('#demo-fill [name=email]').inputValue(),'alex@example.org')
+                assert.equal(await page.locator('#demo-fill [type=checkbox]').isChecked(),false)
+                await act('save')
+                await page.locator('#tracked [data-id^=saved-]').first().click()
+                await act('reported')
+                await page.locator('#tracked [data-id^=saved-]').first().click()
+                await act('interview')
+                assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
+                assert.deepEqual(errors,[])
+                console.log('Sample flow passed',width)
+                await page.close()
+              }
+              const root='http://127.0.0.1:8792'
+              const p=await browser.newPage()
+              p.setDefaultTimeout(6500)
+              const field=s=>p.locator(s).first(), act=a=>field('[data-do="'+a+'"]').click()
+              const state=()=>p.evaluate(()=>fetch('/api/desk').then(r=>r.json()))
+              const write=async(route,fn)=>{
+                const waiting=p.waitForResponse(r=>r.url()===root+'/api/'+route&&r.request().method()==='POST')
+                await fn()
+                const res=await waiting
+                assert.equal(res.status(),200,'POST '+route+' '+res.status())
+              }
+              const errors=[]
+              p.on('pageerror',e=>errors.push(e.message))
+              p.on('response',r=>{if(r.status()>=400)console.log('HTTP',new URL(r.url()).pathname,r.status())})
+              await p.route('**/*',r=>new URL(r.request().url()).origin===root?r.continue():r.abort())
+              await p.setContent('<p>Alex Chen</p><p>alex@example.org</p><p>Data Analyst</p><p>Analyzed student registrations with SQL and Python. Built weekly Tableau dashboards for the student council.</p>')
+              const buffer=await p.pdf()
+              await p.goto(root+'/desk')
+              await field('details:has(#login) summary').click()
+              await field('#login input').fill(fs.readFileSync(process.env.RUNNER_TEMP+'/student','utf8').trim())
+              await write('login',()=>field('#login button').click())
+              await act('Resumes')
+              await field('#upload input').setInputFiles({name:'Student.pdf',mimeType:'application/pdf',buffer})
+              await write('pdf',()=>field('#upload button').click())
+              const input=n=>field('#start [name="'+n+'"]')
+              await input('email').waitFor()
+              assert.equal(await input('email').inputValue(),'alex@example.org')
+              assert.equal(await input('first').inputValue(),'Alex')
+              assert.equal(await input('last').inputValue(),'Chen')
+              assert.ok((await state()).files[0].skills.includes('SQL'))
+              await input('level').selectOption('graduate')
+              await field('#start [value="Data Analyst"]').check()
+              await write('profile',()=>field('#start button').click())
+              const student=await state()
+              assert.ok(student.profile.searchOnly&&student.enabled&&!student.permit&&!student.mailbox)
+              assert.ok(student.recs.some(r=>r.id==='stripe:987654'))
+              console.log('PDF, suggested profile, search-only preferences and matching OK')
+              await field('#start').waitFor({state:'detached'})
+              await write('save',()=>field('[data-do="bookmark"][data-id="stripe:987654"]').click())
+              await act('Applications')
+              await field('#tracked [data-do="detail"]').click()
+              await field('details:has(#notes) summary').click()
+              await field('#notes textarea').fill('Review interview topics')
+              await field('#notes input').fill('2027-02-12')
+              await write('note',()=>field('#notes button').click())
+              await field('#modal').waitFor({state:'hidden'})
+              await field('#tracked [data-do="detail"]').click()
+              await write('status',()=>act('reported'))
+              await field('#modal').waitFor({state:'hidden'})
+              await field('#tracked [data-do="detail"]').click()
+              await write('status',()=>act('interview'))
+              await field('#modal').waitFor({state:'hidden'})
+              await act('external')
+              await field('#external [name="company"]').fill('Example test company')
+              await field('#external [name="title"]').fill('Operations Analyst')
+              await write('external',()=>field('#external button').click())
+              await p.reload()
+              const saved=await state()
+              assert.equal(saved.apps.length,2)
+              assert.ok(saved.apps.some(a=>a.job==='stripe:987654'&&a.status==='interview'&&a.note==='Review interview topics'&&a.followUp==='2027-02-12'))
+              assert.ok(!saved.recs.some(r=>r.id==='stripe:987654'))
+              await act('Applications')
+              const download=p.waitForEvent('download')
+              await act('csv')
+              assert.ok(fs.readFileSync(await (await download).path(),'utf8').includes('Review interview topics'))
+              assert.deepEqual(errors,[])
+              console.log('Authenticated tracker, stage changes, notes, external jobs, deduplication, CSV and persistence OK')
+            }finally{await browser.close()}
+          })().catch(err=>{console.error(err.stack);process.exitCode=1})
+          JS
+
+      - name: Package verified public release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoApplyDesk-0.23.0
+          path: |
+            autoapplydesk/public/Workday-Helper.zip
+            autoapplydesk/public/AutoApplyDesk-Source.zip
+          if-no-files-found: error
+          retention-days: 14
   public_forms:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 55853b75207d06da4bdf7ff93f6d6f95f0d25042
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -65,16 +307,8 @@ jobs:
               const p=await browser.newPage({serviceWorkers:'block'})
               await p.route('**/*',r=>r.request().url()===url&&r.request().isNavigationRequest()?r.fulfill({body:html,contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'none'; form-action 'none'; base-uri 'none'"}}):r.abort())
               await p.goto(url)
-              if(site==='Lever'){
-                console.log('Lever labels',JSON.stringify(await p.evaluate(()=>Array.from(document.querySelectorAll('input')).filter(i=>['name','email','phone'].includes(i.name)).map(i=>[i.name,i.type,i.labels?.[0]?.innerText.slice(0,70),i.getAttribute('aria-label'),i.readOnly,i.disabled,i.maxLength]))))
-              }
               const scan=await p.evaluate(fillPageWrapper(),{contact:sample,url,approved:[]})
               assert.equal(scan.filled,0)
-              if(site==='Lever'){
-                const revised=Function('return ({contact,url,approved}) => ('+fillPage.toString().replace('[*:]','[*:✱∗＊]')+')({contact},url,approved)')()
-                const trial=await p.evaluate(revised,{contact:sample,url,approved:[]})
-                console.log('Lever candidate matches',trial.choices.map(c=>c.name).join(','))
-              }
               const approved=scan.choices.filter(c=>c.name!=='phone')
               const after=await p.evaluate(fillPageWrapper(),{contact:sample,url,approved})
               assert.equal(after.filled,approved.length)
