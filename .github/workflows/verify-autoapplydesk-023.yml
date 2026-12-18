@@ -16,6 +16,7 @@ jobs:
       CI: 'true'
     steps:
       - name: Check whether Cloudflare deployment is configured
+        working-directory: .
         env:
           HAS_WORKERS_AUTH: ${{ secrets.CLOUDFLARE_API_TOKEN != '' || secrets.CF_API_TOKEN != '' }}
         run: |
@@ -57,6 +58,11 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/check/node_modules"
           export CHROMIUM_BIN="$(command -v google-chrome)"
           node --test tests/*.dom.mjs tests/refill.chromium.mjs
+          node scripts/invite.mjs --local "$RUNNER_TEMP/student" >/dev/null
+          node_modules/.bin/wrangler dev --local --port 8792 >"$RUNNER_TEMP/student.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config >/dev/null
           node <<'JS'
           const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('node:assert/strict')
           ;(async()=>{
@@ -91,6 +97,73 @@ jobs:
                 console.log('Sample flow passed',width)
                 await page.close()
               }
+              const root='http://127.0.0.1:8792'
+              const p=await browser.newPage()
+              p.setDefaultTimeout(6500)
+              const field=s=>p.locator(s).first(), act=a=>field('[data-do="'+a+'"]').click()
+              const state=()=>p.evaluate(()=>fetch('/api/desk').then(r=>r.json()))
+              const write=async(route,fn)=>{
+                const waiting=p.waitForResponse(r=>r.url()===root+'/api/'+route&&r.request().method()==='POST')
+                await fn()
+                const res=await waiting
+                assert.equal(res.status(),200,'POST '+route+' '+res.status())
+              }
+              const errors=[]
+              p.on('pageerror',e=>errors.push(e.message))
+              p.on('response',r=>{if(r.status()>=400)console.log('HTTP',new URL(r.url()).pathname,r.status())})
+              await p.route('**/*',r=>new URL(r.request().url()).origin===root?r.continue():r.abort())
+              await p.setContent('<p>Alex Chen</p><p>alex@example.org</p><p>Data Analyst</p><p>Analyzed student registrations with SQL and Python. Built weekly Tableau dashboards for the student council.</p>')
+              const buffer=await p.pdf()
+              await p.goto(root+'/desk')
+              await field('details:has(#login) summary').click()
+              await field('#login input').fill(fs.readFileSync(process.env.RUNNER_TEMP+'/student','utf8').trim())
+              await write('login',()=>field('#login button').click())
+              await act('Resumes')
+              await field('#upload input').setInputFiles({name:'Student.pdf',mimeType:'application/pdf',buffer})
+              await write('pdf',()=>field('#upload button').click())
+              const input=n=>field('#start [name="'+n+'"]')
+              await input('email').waitFor()
+              assert.equal(await input('email').inputValue(),'alex@example.org')
+              assert.equal(await input('first').inputValue(),'Alex')
+              assert.equal(await input('last').inputValue(),'Chen')
+              assert.ok((await state()).files[0].skills.includes('SQL'))
+              await input('level').selectOption('graduate')
+              await field('#start [value="Data Analyst"]').check()
+              await write('profile',()=>field('#start button').click())
+              const student=await state()
+              assert.ok(student.profile.searchOnly&&student.enabled&&!student.permit&&!student.mailbox)
+              assert.ok(student.recs.some(r=>r.id==='stripe:987654'))
+              console.log('PDF, suggested profile, search-only preferences and matching OK')
+              await field('#start').waitFor({state:'detached'})
+              await write('save',()=>field('[data-do="bookmark"][data-id="stripe:987654"]').click())
+              await act('Applications')
+              await field('#tracked [data-do="detail"]').click()
+              await field('details:has(#notes) summary').click()
+              await field('#notes textarea').fill('Review interview topics')
+              await field('#notes input').fill('2027-02-12')
+              await write('note',()=>field('#notes button').click())
+              await field('#modal').waitFor({state:'hidden'})
+              await field('#tracked [data-do="detail"]').click()
+              await write('status',()=>act('reported'))
+              await field('#modal').waitFor({state:'hidden'})
+              await field('#tracked [data-do="detail"]').click()
+              await write('status',()=>act('interview'))
+              await field('#modal').waitFor({state:'hidden'})
+              await act('external')
+              await field('#external [name="company"]').fill('Example test company')
+              await field('#external [name="title"]').fill('Operations Analyst')
+              await write('external',()=>field('#external button').click())
+              await p.reload()
+              const saved=await state()
+              assert.equal(saved.apps.length,2)
+              assert.ok(saved.apps.some(a=>a.job==='stripe:987654'&&a.status==='interview'&&a.note==='Review interview topics'&&a.followUp==='2027-02-12'))
+              assert.ok(!saved.recs.some(r=>r.id==='stripe:987654'))
+              await act('Applications')
+              const download=p.waitForEvent('download')
+              await act('csv')
+              assert.ok(fs.readFileSync(await (await download).path(),'utf8').includes('Review interview topics'))
+              assert.deepEqual(errors,[])
+              console.log('Authenticated tracker, stage changes, notes, external jobs, deduplication, CSV and persistence OK')
             }finally{await browser.close()}
-          })().catch(err=>{console.error(err.message);process.exitCode=1})
+          })().catch(err=>{console.error(err.stack);process.exitCode=1})
           JS
