@@ -8,7 +8,7 @@ import {pendingHandoff,candidates,ensureCandidates,claim,scoped,transfer,prior} 
 import {supported,disable,handleApply,drain} from './dispatch.mjs';
 import {diagnostics} from './browser.mjs';
 import {origin,preview,startGoogle,finishGoogle,disconnect,syncMail} from './google.mjs';
-import {tick,exec,one,all,hash,matches,record,processAccount,uuid} from './queue.mjs';
+import {resumeFiles,tick,exec,one,all,hash,matches,record,processAccount,uuid} from './queue.mjs';
 import {provider,validJobKey,sources} from '../public/catalog.mjs'
 import {roles,skills} from '../public/match.mjs';
 const stamp=()=>Date.now(),token=()=>uuid().replaceAll('-','')+uuid().replaceAll('-','');
@@ -42,7 +42,7 @@ function prefs(v,quick=false){
  if(quick){
   check(p.first&&p.last,'Enter your first and last name.')
   p.test=false;p.privacyOptions=preferences({})
-  try{return {...p,...savedAnswers({github:v.github})}}catch(e){check(false,e.message)}
+  try{return {...p,...savedAnswers({github:v.github,schoolName:v.schoolName,studyField:v.studyField,graduation:v.graduation,portfolio:v.portfolio,postal:v.postal})}}catch(e){check(false,e.message)}
  }
  p.privacyOptions=preferences(v.privacyOptions||{})
  try{Object.assign(p,savedAnswers(v))}catch(e){check(false,e.message)}
@@ -86,7 +86,7 @@ async function api(r,env){
   // Only public board totals. No profile, view, or application data.
   await init21(db)
   const cache=globalThis.caches?.default
-  const cacheKey=new Request(u.origin+'/api/coverage?schema=23a')
+  const cacheKey=new Request(u.origin+'/api/coverage?schema=24a')
   const cached=await cache?.match(cacheKey)
   if(cached)return cached
   const metric=async(label,op)=>{
@@ -106,7 +106,7 @@ async function api(r,env){
   const prefix='supply22:'+Math.floor(now/86400000)+':'
   const activity=await all(db,"SELECT k,v FROM meta WHERE k IN (?,?,?,'supply22-run')",prefix+'refreshed',prefix+'checked',prefix+'positive')
   const supply=Object.fromEntries(activity.map(row=>[row.k==='supply22-run'?'at':row.k.slice(prefix.length),row.v]))
-  const response=json({supply,version:'0.23.0',boards:Object.keys(sources).length,channels,formChecks,compatible:supported.length,...summary,...health},200,{'Cache-Control':'public, max-age=180'})
+  const response=json({supply,version:'0.24.0',boards:Object.keys(sources).length,channels,formChecks,compatible:supported.length,...summary,...health},200,{'Cache-Control':'public, max-age=180'})
   if(cache)await cache.put(cacheKey,response.clone()).catch(()=>{})
   return response
  }
@@ -178,11 +178,11 @@ async function api(r,env){
  if(!post&&path==='/api/desk'){
   await init21(db)
   const browse=u.searchParams.get('browse')==='1'
-  const [files,apps,log,meta,recs]=await Promise.all([
-   all(db,'SELECT id,sha,filename,created,skills FROM pdfs WHERE uid=? AND length(body)>0 ORDER BY created DESC',id),
+  const files=await resumeFiles(db,id)
+  const [apps,log,meta,recs]=await Promise.all([
    all(db,'SELECT n.note,n.follow_up AS followUp,n.version AS noteVersion,a.id,a.job,a.pdf,a.company,a.title,a.location,a.url,a.score,a.status,a.channel,a.detail,a.receipt,a.created,a.updated,m.published,m.edited,m.dated,m.first_seen,d.stage,d.mode,d.stamp AS dispatchAt,r.at AS receiptAt,e.kind AS outcome,e.at AS outcomeAt FROM applications a LEFT JOIN tracker_notes n ON n.app=a.id LEFT JOIN mail_events e ON e.app=a.id AND e.uid=a.uid AND e.at=(SELECT max(x.at) FROM mail_events x WHERE x.app=a.id) AND e.kind=(SELECT x.kind FROM mail_events x WHERE x.app=a.id ORDER BY at DESC,kind LIMIT 1) LEFT JOIN posting_meta m ON m.id=a.job LEFT JOIN dispatches d ON d.app=a.id LEFT JOIN receipts r ON r.app=a.id WHERE a.uid=? ORDER BY a.created DESC',id),
    all(db,'SELECT at,trigger,summary FROM runs WHERE uid=? ORDER BY at DESC LIMIT 8',id),
-   all(db,"SELECT k,v FROM meta WHERE k IN ('tick','boards-count','boards-at','dispatch-tick')"),matches(db,a,browse?'all':'suggested')
+   all(db,"SELECT k,v FROM meta WHERE k IN ('tick','boards-count','boards-at','dispatch-tick')"),matches(db,a,browse?'all':'suggested',files)
   ]);
   const identity=await one(db,'SELECT email FROM identity WHERE uid=?',id), mailbox=await one(db,'SELECT email,connected,checked,total,state FROM mailbox WHERE uid=?',id);
   const permit=await one(db,'SELECT companies,since,expires,limit_n FROM permits WHERE uid=? AND expires>? AND revision=? AND pdf=?',id,now,a.revision,a.current_pdf);
@@ -193,11 +193,14 @@ async function api(r,env){
   return json({admin,track,incoming,context,managed,noticeInbox,browsing:browse,google:google&&!managed,identity,mailbox,permit,supported:env.BROWSER?supported:[],files,apps,log,meta:Object.fromEntries(meta.map(x=>[x.k,x.v])),recs:recs.filter(j=>!j.shown),previous:recs.filter(j=>j.shown).sort((a,b)=>b.shown-a.shown),profile:JSON.parse(a.prefs),current:a.current_pdf,enabled:!!a.enabled,last:a.last_run,revision:a.revision})
  }
  if(!post&&path.startsWith('/api/pdf/')){
-  const f=await one(db,'SELECT body FROM pdfs WHERE uid=? AND id=? AND length(body)>0',id,path.slice(9));
+  const f=await one(db,'SELECT body,filename FROM pdfs WHERE uid=? AND id=? AND length(body)>0',id,path.slice(9));
   check(f,'File not found',404);
-  return new Response(new Uint8Array(f.body),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="resume.pdf"','Cache-Control':'private,no-store','Content-Security-Policy':"sandbox; default-src 'none'",'X-Content-Type-Options':'nosniff'}})
+  return new Response(new Uint8Array(f.body),{headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="resume.pdf"; filename*=UTF-8\'\''+encodeURIComponent(f.filename).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)),'Cache-Control':'private,no-store','Content-Security-Policy':"sandbox; default-src 'none'",'X-Content-Type-Options':'nosniff'}})
  }
  if(post&&path==='/api/pdf'){
+  await init21(db)
+  const track=r.headers.get('X-Track')||''
+  check(['','DS','MLE','DA','general'].includes(track),'Invalid resume type.')
   const name=trim(decodeURIComponent(r.headers.get('X-Name')||''),128);
   check(/\.pdf$/i.test(name),'Choose a PDF.');
   const data=await r.arrayBuffer(),bytes=new Uint8Array(data);
@@ -208,10 +211,18 @@ async function api(r,env){
   await exec(db,'INSERT OR IGNORE INTO pdfs SELECT ?,?,?,?,?,?,? WHERE (SELECT count(*) FROM pdfs WHERE uid=? AND length(body)>0)<10',pdf,id,name,sha,data,now,JSON.stringify(detected),id);
   const f=await one(db,'SELECT id FROM pdfs WHERE uid=? AND sha=?',id,sha);
   check(f,'Ten versions saved. Delete a version to make room.');
-  await selectVersion(db,id,f.id);return json({id:f.id})
+  if(track)await assignTrack(db,a,f.id,track)
+  else await selectVersion(db,id,f.id)
+  return json({id:f.id})
  }
  check(post,'Not found',404);
  const b=await r.json();
+ if(path==='/api/resume-track'){
+  await init21(db)
+  check(b.revision===a.revision&&['DS','MLE','DA','general'].includes(b.track),'Refresh before assigning a resume.',409)
+  await assignTrack(db,a,b.id,b.track)
+  return json({ok:true})
+ }
  if(!managed&&['/api/note','/api/external'].includes(path)){
   await init21(db)
   return json(path==='/api/note'?await saveNote(db,a,b):await addExternal(db,a,b,now))
@@ -237,6 +248,7 @@ async function api(r,env){
   // Keep only an empty reference when an application still points to this version.
   const batch=[db.prepare("UPDATE pdfs SET filename='Deleted resume',sha=?,body=zeroblob(0),skills='[]' WHERE id=? AND uid=? AND length(body)>0 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND revision=? AND current_pdf IS ?) AND NOT EXISTS(SELECT 1 FROM applications WHERE uid=? AND pdf=? AND status='sending')")
    .bind(marker,b.id,id,id,a.revision,a.current_pdf,id,b.id)]
+  if(!current)batch.push(db.prepare('UPDATE accounts SET revision=revision+1 WHERE id=? AND EXISTS(SELECT 1 FROM pdfs WHERE uid=? AND id=? AND sha=?) AND NOT EXISTS(SELECT 1 FROM permits WHERE uid=?)').bind(id,id,b.id,marker,id))
   if(current){
    const ok=' AND EXISTS(SELECT 1 FROM pdfs WHERE uid=? AND id=? AND sha=?)'
    for(const q of [
@@ -251,7 +263,9 @@ async function api(r,env){
   check(result[0].meta.changes===1,'Resume unavailable, changed or currently submitting. Refresh and try again.',409)
  }else if(path==='/api/swap'){
   check(a.current_pdf&&a.revision===b.revision,'Select a current resume and refresh first.')
-  const change=await exec(db,"UPDATE applications SET pdf=?,detail='Updated resume. Review and approve this application separately.',updated=? WHERE id=? AND uid=? AND status='review' AND channel!='sandbox' AND pdf<>? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND current_pdf=? AND revision=?) AND NOT EXISTS (SELECT 1 FROM dispatches WHERE app=? AND stage<>'review')",a.current_pdf,now,b.id,id,a.current_pdf,id,a.current_pdf,a.revision,b.id)
+  const chosen=b.pdf||a.current_pdf
+  if(b.pdf)check(await one(db,'SELECT 1 FROM pdfs p LEFT JOIN resume_tracks r ON r.pdf=p.id WHERE p.uid=? AND p.id=? AND length(p.body)>0 AND (p.id=? OR r.track IS NOT NULL)',id,chosen,a.current_pdf),'Version not found.',404)
+  const change=await exec(db,"UPDATE applications SET pdf=?,detail='Updated resume. Review and approve this application separately.',updated=? WHERE id=? AND uid=? AND status='review' AND channel!='sandbox' AND pdf<>? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND current_pdf=? AND revision=?) AND NOT EXISTS (SELECT 1 FROM dispatches WHERE app=? AND stage<>'review')",chosen,now,b.id,id,chosen,id,a.current_pdf,a.revision,b.id)
   check(change.meta.changes===1,'Only unsubmitted roles in review can change resume.',409)
  }else if(path==='/api/profile'){
   const quick=b.searchOnly===true
@@ -288,6 +302,11 @@ async function api(r,env){
  }else if(path==='/api/save'){
   check(a.prefs&&a.current_pdf,'Save a resume and preferences first.')
   const job=(await matches(db,a,'all')).find(j=>j.id===b.job);check(job,'Job no longer available.');
+  if(b.pdf){
+   check(b.revision===a.revision,'Resume selection changed. Refresh first.',409)
+   check(await one(db,'SELECT 1 FROM pdfs p LEFT JOIN resume_tracks r ON r.pdf=p.id WHERE p.uid=? AND p.id=? AND length(p.body)>0 AND (p.id=? OR r.track IS NOT NULL)',id,b.pdf,a.current_pdf),'Version not found.',404)
+   job.pdf=b.pdf
+  }
   const saved=await record(db,a,job,'review',provider(job.id.split(':')[0]),'Saved for manual review. No application sent.').run()
   check(saved.meta.changes,'This opening is in your history or is no longer available. Refresh your workspace.',409)
  }else if(path==='/api/status'){
@@ -303,6 +322,22 @@ async function api(r,env){
   return json({ok:true},200,{'Set-Cookie':cookie('__Host-desk','',0)})
  }else check(false,'Not found',404);
  return json({ok:true})
+}
+async function assignTrack(db,a,pdf,track){
+ const id=a.id
+ check(await one(db,'SELECT 1 FROM pdfs WHERE id=? AND uid=? AND length(body)>0',pdf,id),'Version not found.',404)
+ const quick=JSON.parse(a.prefs)?.searchOnly===true
+ // A search-only profile cannot hold submission permissions. Never retarget a permit.
+ if(!quick)await disable(db,id)
+ const guard='EXISTS(SELECT 1 FROM accounts a JOIN pdfs p ON p.uid=a.id WHERE a.id=? AND a.revision=? AND p.id=? AND length(p.body)>0)'
+ const args=[id,a.revision,pdf]
+ const changes=await db.batch([
+  db.prepare("INSERT OR IGNORE INTO resume_tracks SELECT p.id,'general' FROM pdfs p WHERE p.id=? AND p.uid=? AND p.id<>? AND length(p.body)>0 AND NOT EXISTS(SELECT 1 FROM resume_tracks r JOIN pdfs x ON x.id=r.pdf WHERE x.uid=? AND r.track='general' AND length(x.body)>0) AND "+guard).bind(a.current_pdf,id,pdf,id,...args),
+  db.prepare('DELETE FROM resume_tracks WHERE track=? AND pdf IN (SELECT id FROM pdfs WHERE uid=?) AND '+guard).bind(track,id,...args),
+  db.prepare('INSERT OR REPLACE INTO resume_tracks(pdf,track) SELECT ?,? WHERE '+guard).bind(pdf,track,...args),
+  db.prepare('UPDATE accounts SET current_pdf=?,revision=revision+1,enabled=CASE WHEN ? THEN enabled ELSE 0 END,last_run=0 WHERE id=? AND revision=? AND '+guard).bind(pdf,+quick,id,a.revision,...args)
+ ])
+ check(changes[3].meta.changes===1,'Refresh before assigning a resume.',409)
 }
 async function selectVersion(db,id,pdf){
  check(await one(db,'SELECT 1 FROM pdfs WHERE id=? AND uid=? AND length(body)>0',pdf,id),'Version not found.',404)

@@ -1,3 +1,4 @@
+import {chooseVersion} from '../public/versions.mjs'
 import {personalize,ordered} from '../public/student.mjs'
 import {saveLeverHistory} from './lever-date.mjs'
 import {DAY,MAX_DAYS,AUTO_DAYS,byFreshness,eligible,visible,sameOpening,signature,identity,sourceDate} from '../public/freshness.mjs'
@@ -58,7 +59,7 @@ export function scanFloor(a,mode,now){
  if(mode!=='strict'||!prior||now<=prior||Math.floor(now/7200000)!==Math.floor(prior/7200000)||!a.run_state?.includes('No new matches'))return full
  return Math.max(full,prior-180000)
 }
-export async function recommendations(db,a,skills,now=Date.now(),mode="strict"){
+export async function recommendations(db,a,skills,now=Date.now(),mode="strict",files=[]){
  const query=(s,...args)=>db.prepare(s).bind(...args).all().then(r=>r.results)
  const floor=scanFloor(a,mode,now)
  const [jobs,existing,views]=await Promise.all([
@@ -83,8 +84,8 @@ export async function recommendations(db,a,skills,now=Date.now(),mode="strict"){
  for(const j of jobs){
   if(!visible(j,now)||prefs.filters?.excluded?.includes(j.company))continue
   const matched=a.current_pdf&&rank(j,prefs,skills,mode!=='strict')
-  if(matched) ranked.push(mode==='strict'?matched:personalize(matched,skills))
-  else if(mode==='all')ranked.push({...j,explore:true,priority:false,score:0,reason:jobFamilies(j.title).join(' / ')||'Other role'})
+  if(matched) ranked.push(mode==='strict'?matched:files.length?chooseVersion(matched,files,a.current_pdf):personalize(matched,skills))
+  else if(mode==='all')ranked.push(chooseVersion({...j,explore:true,priority:false,score:0,reason:jobFamilies(j.title).join(' / ')||'Other role'},files,a.current_pdf))
  }
  if(mode!=='strict'&&ranked.length){
   const keys=[...new Set(ranked.map(j=>'size:'+j.id.split(':')[0]))]

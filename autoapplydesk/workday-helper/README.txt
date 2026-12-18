@@ -1,4 +1,10 @@
-AutoApplyDesk · Form helper 0.23.0
+AutoApplyDesk · Form helper 0.24.0
+
+在 Chrome 的扩展程序页面开启开发者模式，选择“加载已解压的扩展程序”，选中包含 manifest.json 的文件夹。
+在 AutoApplyDesk 岗位详情展开“用 Chrome 自动填表”，点击扩展，核对岗位和推荐简历文件名，再确认这份岗位。
+进入雇主申请表后，再次点击扩展，取消不需要的字段并确认填入。请自行附上简历、核对并提交。
+同一岗位的填表权限持续 15 分钟。用完后清除资料。部分自定义或嵌入式表单需手填。
+不会自动签名、处理签证和同意声明或提交申请。招聘网站可能在填写时自动保存。
 
 Unzip and open chrome://extensions in desktop Chrome. Turn on Developer mode,
 choose Load unpacked and select the folder containing manifest.json. Pin the extension.

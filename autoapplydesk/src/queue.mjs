@@ -1,3 +1,5 @@
+import {activeFiles,companyMix} from '../public/versions.mjs'
+export const resumeFiles=(db,id)=>all(db,'SELECT p.id,p.sha,p.filename,p.created,p.skills,r.track FROM pdfs p LEFT JOIN resume_tracks r ON r.pdf=p.id WHERE p.uid=? AND length(p.body)>0 ORDER BY p.created DESC',id)
 import {leverHistory} from './lever-date.mjs'
 import {initializeBoards} from './bootstrap.mjs'
 import {compatibleCompanies,smallBoard,boardInfo} from '../public/catalog.mjs'
@@ -48,9 +50,13 @@ export async function refresh(db,board,request=fetch,stamp){
  }else items=await fetchBoard(board,request,history,t)
  return storeBoard(db,board,items,t,items.total)
 }
-export async function matches(db,a,mode="strict"){
+export async function matches(db,a,mode="strict",available){
  if(!a.prefs||!a.current_pdf){
   return mode==='all'?recommendations(db,a,[],Date.now(),mode):[]
+ }
+ if(mode!=='strict'){
+  const files=activeFiles(available||await resumeFiles(db,a.id),a.current_pdf)
+  return recommendations(db,a,files.find(f=>f.id===a.current_pdf)?.found||[],Date.now(),mode,files)
  }
  const pdf=await one(db,'SELECT skills FROM pdfs WHERE id=? AND uid=?',a.current_pdf,a.id);
  if(!pdf)return [];
@@ -60,7 +66,9 @@ const rowSQL='INSERT OR IGNORE INTO applications(id,uid,job,pdf,company,title,lo
 export function record(db,a,j,kind,channel,detail,receipt=null,id=uuid(),guard=false){
  const t=Date.now();
  const real=channel!=='sandbox'
- return db.prepare(rowSQL+(real?recordGuard:'')+(guard?' AND enabled=1':'')).bind(id,a.id,j.id,a.current_pdf,j.company,j.title,j.location,j.url,j.score,kind,channel,detail,receipt,t,t,a.id,a.revision,a.current_pdf,...(real?[j.id,t-DAY,t-MAX_DAYS*DAY]:[]))
+ const chosen=real&&kind==='review'&&j.pdf?j.pdf:a.current_pdf
+ const verify=chosen!==a.current_pdf
+ return db.prepare(rowSQL+(verify?' AND EXISTS(SELECT 1 FROM pdfs p WHERE p.id=? AND p.uid=accounts.id AND length(p.body)>0)':'')+(real?recordGuard:'')+(guard?' AND enabled=1':'')).bind(id,a.id,j.id,chosen,j.company,j.title,j.location,j.url,j.score,kind,channel,detail,receipt,t,t,a.id,a.revision,a.current_pdf,...(verify?[chosen]:[]),...(real?[j.id,t-DAY,t-MAX_DAYS*DAY]:[]))
 }
 // Isolated test receiver. Verify the exact payload before returning a receipt.
 // It has no network access, and cannot report a real application.
@@ -90,7 +98,7 @@ export async function processAccount(db,id,trigger){
   const permit=await one(db,'SELECT companies,limit_n,since FROM permits WHERE uid=? AND revision=? AND expires>?',id,a.revision,now)
   const since=Math.max(today,permit?.since||0)
   const count=await one(db,"SELECT count(*) AS n FROM applications WHERE uid=? AND channel!='sandbox' AND created>=?",id,since)
-  const candidates=p.searchOnly?hit.filter(j=>!j.caution&&(!j.related||j.evidence)&&eligible(j,now)):hit
+  const candidates=p.searchOnly?companyMix(hit.filter(j=>!j.caution&&(!j.related||j.evidence)&&eligible(j,now))):hit
   let jobs=candidates.slice(0,Math.max(0,p.daily-count.n))
   if(permit){
    const selected=new Set(JSON.parse(permit.companies))

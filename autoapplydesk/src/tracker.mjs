@@ -1,5 +1,5 @@
 import {sources} from '../public/catalog.mjs'
-import {hash,exec,uuid} from './queue.mjs'
+import {hash,exec,uuid,one} from './queue.mjs'
 const requireValue=(ok,message,status=400)=>{if(!ok)throw Object.assign(Error(message),{status})}
 export async function saveNote(db,a,b){
  const {note,followUp,id,version}=b
@@ -24,11 +24,13 @@ export async function addExternal(db,a,b,now){
   try{u=new URL(url)}catch{}
   requireValue(u&&u.protocol==='https:'&&!u.username&&!u.password,'Use a public HTTPS job link or leave it empty.')
  }
+ const pdf=b.pdf||a.current_pdf
+ if(b.pdf)requireValue(await one(db,'SELECT 1 FROM pdfs WHERE id=? AND uid=? AND length(body)>0',pdf,a.id),'Version not found.',404)
  const job='manual:'+await hash(JSON.stringify([company.toLowerCase(),title.toLowerCase()]))
  const result=await exec(db,`INSERT OR IGNORE INTO applications(id,uid,job,pdf,company,title,location,url,score,status,channel,detail,created,updated)
- SELECT ?,id,?,current_pdf,?,?,?,?,0,?,'manual','Added by you. No verified submission.',?,? FROM accounts
+ SELECT ?,id,?,?,?,?,?,?,0,?,'manual','Added by you. No verified submission.',?,? FROM accounts
  WHERE id=? AND current_pdf=? AND revision=? AND NOT EXISTS(SELECT 1 FROM applications WHERE uid=? AND channel!='sandbox'
- AND ((lower(trim(company))=lower(?) AND lower(trim(title))=lower(?)) OR (url<>'' AND url=?)))`,uuid(),job,company,title,location,url,b.status,now,now,a.id,a.current_pdf,a.revision,a.id,company,title,url)
+ AND ((lower(trim(company))=lower(?) AND lower(trim(title))=lower(?)) OR (url<>'' AND url=?)))`,uuid(),job,pdf,company,title,location,url,b.status,now,now,a.id,a.current_pdf,a.revision,a.id,company,title,url)
  requireValue(result.meta.changes===1,'Already tracked or the selected resume changed. Check Applications.',409)
  return {ok:true}
 }

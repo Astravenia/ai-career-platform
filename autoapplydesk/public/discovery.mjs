@@ -45,6 +45,8 @@ export function recentDataJobs(current,previous=[],now=Date.now()){
 }
 export function dateMatches(j,range,now){
  if(!range)return true
+ if(range==='unknown')return !j.published||!j.dated||j.published>now
+ if(range==='1'&&/\.myworkdayjobs\.com\//i.test(j.url||''))return false
  if(range==='found')return !j.published&&!j.dated&&j.first_seen>now-DAY&&j.first_seen<=now
  if(!j.dated||!j.published||j.published>now)return false
  if(range==='calendar'){
@@ -54,7 +56,8 @@ export function dateMatches(j,range,now){
  return now-j.published<Number(range)*DAY
 }
 export function searchJobs(rows,filters={},now=Date.now()){
- const textQuery=plain(filters.query)
+ const chinese={'机器学习工程师':'machine learning engineer','数据科学家':'data scientist','数据分析师':'data analyst','数据分析':'data analyst','商业分析师':'business analyst','产品分析师':'product analyst','数据工程师':'data engineer','软件工程师':'software engineer','实习':'intern'}
+ const textQuery=plain(String(filters.query||'').replace(/机器学习工程师|数据科学家|数据分析师|数据分析|商业分析师|产品分析师|数据工程师|软件工程师|实习/g,x=>' '+chinese[x]+' '))
  const timed=/\b(?:posted )?(?:in (?:the )?)?(?:past|last) 24 hours?$/
  const early=/^entry level\b/
  const terms=textQuery.replace(timed,'').replace(early,'').trim().split(' ').filter(Boolean)

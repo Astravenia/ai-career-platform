@@ -53,12 +53,13 @@ export async function consume(batch,env){
  await exec(env.DB,"INSERT OR REPLACE INTO meta(k,v) VALUES('consumer-tick',?)",Date.now())
 }
 export async function init21(db){
- if(await one(db,"SELECT v FROM meta WHERE k='schema-0230'"))return
+ if(await one(db,"SELECT v FROM meta WHERE k='schema-0240'"))return
  for(const sql of migration)await exec(db,sql)
- await exec(db,"INSERT OR IGNORE INTO meta VALUES('schema-0221',1),('schema-0230',1)")
+ await exec(db,"INSERT OR IGNORE INTO meta VALUES('schema-0221',1),('schema-0230',1),('schema-0240',1)")
 }
 export const migration=[
  ...tables,
+ 'CREATE TABLE IF NOT EXISTS resume_tracks(pdf TEXT PRIMARY KEY REFERENCES pdfs(id) ON DELETE CASCADE, track TEXT NOT NULL)',
  'CREATE TABLE IF NOT EXISTS tracker_notes(app TEXT PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE, note TEXT NOT NULL, follow_up TEXT NOT NULL, version INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS job_skills(job TEXT PRIMARY KEY REFERENCES analyst_evidence(job) ON DELETE CASCADE, checked INTEGER NOT NULL, tags TEXT NOT NULL)',
  "UPDATE analyst_evidence SET retry=0 WHERE risk LIKE '%experience%' AND retry>0 AND NOT EXISTS(SELECT 1 FROM meta WHERE k='schema-0221')",
