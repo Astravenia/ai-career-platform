@@ -1,6 +1,18 @@
-AutoApplyDesk Workday helper for Chrome and Edge
+AutoApplyDesk · Form helper 0.23.0
 
-Extract the zip, review the code and use Load unpacked in your browser’s Extensions page with developer mode on. No persistent host permission is requested. On an individual Workday role in AutoApplyDesk, export the job-specific contact file. Keep it private. Open the employer’s original application and sign in yourself. From the extension icon select that file, verify the displayed applicant and role, then choose Fill this page. Inspect the values before continuing. Delete the file after use.
+Unzip and open chrome://extensions in desktop Chrome. Turn on Developer mode,
+choose Load unpacked and select the folder containing manifest.json. Pin the extension.
 
-The helper recognizes a narrow set of visible English fields with matching Workday identifiers on the same job path. Alternate domains, many application routes, accounts, passwords, tests, agreements, file uploads, custom questions and submission remain manual. There is no background process, analytics, external server or extension storage. Filling a field can transmit it to the employer immediately. Use only with permission.
-\nOptional profile fields include education, links, employer and title when explicitly exported. Delete the private JSON after use. Review all entries and complete login, documents, declarations and final submission on Workday.\n
+1. In the signed-in AutoApplyDesk workspace open a job and expand Autofill.
+2. Click the extension on that tab, check the job and details, then choose Use this job.
+3. Open the employer form. Click the extension again. Uncheck unwanted values and fill.
+4. Review the result and finish manually. Click Clear when done or before switching users.
+
+The helper keeps one job in Chrome extension session memory. After 15 minutes the
+packet is unusable and removed when the helper next checks it. Closing Chrome clears
+session storage. Clear removes it immediately. Opening a different employer or job
+does not copy fields. The extension makes no network calls. Employers can autosave.
+Supported pages include selected Workday, job-boards.greenhouse.io, jobs.ashbyhq.com
+and jobs.lever.co forms. Custom domains, embedded forms and nonstandard fields may
+need manual entry. Attach your PDF yourself. No signature, consent, visa or submission
+is automated by this extension. Original Workday contact files remain supported.

@@ -1,3 +1,4 @@
+import {saveNote,addExternal} from './tracker.mjs'
 import {inventory} from './inventory.mjs'
 import {sendTasks,consume,operations,isAdmin,init21} from './tasks.mjs'
 import {readiness,outage} from './health.mjs'
@@ -21,11 +22,12 @@ import {waitingNotice} from '../public/privacy-options.mjs'
 import {preferences} from '../public/privacy-options.mjs'
 import {savedAnswers,sponsorAnswer} from '../public/answers.mjs'
 import {recordNotices,noticeVersion} from './notices.mjs'
-function prefs(v){
+function prefs(v,quick=false){
  v={...v,sponsor:sponsorAnswer(v)}
  const p={name:trim(v.name,55),email:trim(v.email,180).toLowerCase(),city:trim(v.city,50),roles:roles.filter(s=>Array.isArray(v.roles)&&v.roles.includes(s)),daily:Number(v.daily),test:v.test===true};
  check(p.name&&/^[^\s@]+@[^@\s]+\.[^@\s]+$/.test(p.email)&&p.roles.length&&p.roles.length<=4&&Number.isInteger(p.daily)&&p.daily>0&&p.daily<=20,'Check your name, email, job titles and daily limit.');
  for(const [k,values] of Object.entries({work:['yes','no'],sponsor:['yes','no'],remote:['any','only','office'],level:['intern','graduate','experienced']})){
+  if(quick&&['work','sponsor'].includes(k)){p[k]='';continue}
   check(values.includes(v[k]),'Complete all required answers.');p[k]=v[k]
  }
  for(const k of ['first','last','home','linkedin','phone','employer','jobTitle'])p[k]=trim(v[k],k==='linkedin'?220:95);
@@ -37,6 +39,11 @@ function prefs(v){
   check(/^[2-9]\d{2}[2-9]\d{6}$/.test(p.phone),'Enter your 10-digit US telephone number.');
  }
  p.degree=['school','bachelor','master','phd'].includes(v.degree)?v.degree:'unspecified';
+ if(quick){
+  check(p.first&&p.last,'Enter your first and last name.')
+  p.test=false;p.privacyOptions=preferences({})
+  try{return {...p,...savedAnswers({github:v.github})}}catch(e){check(false,e.message)}
+ }
  p.privacyOptions=preferences(v.privacyOptions||{})
  try{Object.assign(p,savedAnswers(v))}catch(e){check(false,e.message)}
  return p
@@ -79,7 +86,7 @@ async function api(r,env){
   // Only public board totals. No profile, view, or application data.
   await init21(db)
   const cache=globalThis.caches?.default
-  const cacheKey=new Request(u.origin+'/api/coverage?schema=22d13')
+  const cacheKey=new Request(u.origin+'/api/coverage?schema=23a')
   const cached=await cache?.match(cacheKey)
   if(cached)return cached
   const metric=async(label,op)=>{
@@ -99,7 +106,7 @@ async function api(r,env){
   const prefix='supply22:'+Math.floor(now/86400000)+':'
   const activity=await all(db,"SELECT k,v FROM meta WHERE k IN (?,?,?,'supply22-run')",prefix+'refreshed',prefix+'checked',prefix+'positive')
   const supply=Object.fromEntries(activity.map(row=>[row.k==='supply22-run'?'at':row.k.slice(prefix.length),row.v]))
-  const response=json({supply,version:'0.22.2',boards:Object.keys(sources).length,channels,formChecks,compatible:supported.length,...summary,...health},200,{'Cache-Control':'public, max-age=180'})
+  const response=json({supply,version:'0.23.0',boards:Object.keys(sources).length,channels,formChecks,compatible:supported.length,...summary,...health},200,{'Cache-Control':'public, max-age=180'})
   if(cache)await cache.put(cacheKey,response.clone()).catch(()=>{})
   return response
  }
@@ -173,7 +180,7 @@ async function api(r,env){
   const browse=u.searchParams.get('browse')==='1'
   const [files,apps,log,meta,recs]=await Promise.all([
    all(db,'SELECT id,sha,filename,created,skills FROM pdfs WHERE uid=? AND length(body)>0 ORDER BY created DESC',id),
-   all(db,'SELECT a.id,a.job,a.pdf,a.company,a.title,a.location,a.url,a.score,a.status,a.channel,a.detail,a.receipt,a.created,a.updated,m.published,m.edited,m.dated,m.first_seen,d.stage,d.mode,d.stamp AS dispatchAt,r.at AS receiptAt,e.kind AS outcome,e.at AS outcomeAt FROM applications a LEFT JOIN mail_events e ON e.app=a.id AND e.uid=a.uid AND e.at=(SELECT max(x.at) FROM mail_events x WHERE x.app=a.id) AND e.kind=(SELECT x.kind FROM mail_events x WHERE x.app=a.id ORDER BY at DESC,kind LIMIT 1) LEFT JOIN posting_meta m ON m.id=a.job LEFT JOIN dispatches d ON d.app=a.id LEFT JOIN receipts r ON r.app=a.id WHERE a.uid=? ORDER BY a.created DESC',id),
+   all(db,'SELECT n.note,n.follow_up AS followUp,n.version AS noteVersion,a.id,a.job,a.pdf,a.company,a.title,a.location,a.url,a.score,a.status,a.channel,a.detail,a.receipt,a.created,a.updated,m.published,m.edited,m.dated,m.first_seen,d.stage,d.mode,d.stamp AS dispatchAt,r.at AS receiptAt,e.kind AS outcome,e.at AS outcomeAt FROM applications a LEFT JOIN tracker_notes n ON n.app=a.id LEFT JOIN mail_events e ON e.app=a.id AND e.uid=a.uid AND e.at=(SELECT max(x.at) FROM mail_events x WHERE x.app=a.id) AND e.kind=(SELECT x.kind FROM mail_events x WHERE x.app=a.id ORDER BY at DESC,kind LIMIT 1) LEFT JOIN posting_meta m ON m.id=a.job LEFT JOIN dispatches d ON d.app=a.id LEFT JOIN receipts r ON r.app=a.id WHERE a.uid=? ORDER BY a.created DESC',id),
    all(db,'SELECT at,trigger,summary FROM runs WHERE uid=? ORDER BY at DESC LIMIT 8',id),
    all(db,"SELECT k,v FROM meta WHERE k IN ('tick','boards-count','boards-at','dispatch-tick')"),matches(db,a,browse?'all':'suggested')
   ]);
@@ -205,6 +212,10 @@ async function api(r,env){
  }
  check(post,'Not found',404);
  const b=await r.json();
+ if(!managed&&['/api/note','/api/external'].includes(path)){
+  await init21(db)
+  return json(path==='/api/note'?await saveNote(db,a,b):await addExternal(db,a,b,now))
+ }
  if(path==='/api/analyze')return json(await analyze(db,a,b.job))
  if(managed&&path==='/api/transfer')return json(await transfer(db,owner,id,b,now))
  if(managed&&path==='/api/discard'){
@@ -243,7 +254,16 @@ async function api(r,env){
   const change=await exec(db,"UPDATE applications SET pdf=?,detail='Updated resume. Review and approve this application separately.',updated=? WHERE id=? AND uid=? AND status='review' AND channel!='sandbox' AND pdf<>? AND EXISTS (SELECT 1 FROM accounts WHERE id=? AND current_pdf=? AND revision=?) AND NOT EXISTS (SELECT 1 FROM dispatches WHERE app=? AND stage<>'review')",a.current_pdf,now,b.id,id,a.current_pdf,id,a.current_pdf,a.revision,b.id)
   check(change.meta.changes===1,'Only unsubmitted roles in review can change resume.',409)
  }else if(path==='/api/profile'){
-  const p=prefs(b)
+  const quick=b.searchOnly===true
+  if(quick)check(!managed&&(!a.prefs||JSON.parse(a.prefs).searchOnly)&&a.current_pdf&&b.revision===a.revision,'Refresh to review your current profile.',409)
+  const p=prefs(b,quick)
+  if(quick){
+   p.searchOnly=true
+   if(a.prefs)p.filters=JSON.parse(a.prefs).filters
+   const saved=await exec(db,"UPDATE accounts SET prefs=?,revision=revision+1,enabled=?,last_run=0 WHERE id=? AND (prefs IS NULL OR json_type(prefs,'$.searchOnly')='true') AND revision=? AND current_pdf=?",JSON.stringify(p),+(b.schedule===true),id,a.revision,a.current_pdf)
+   check(saved.meta.changes===1,'Resume or preferences changed. Refresh first.',409)
+   return json({ok:true})
+  }
   if(managed){
    check(p.email===managed.email&&p.first===managed.first&&p.last===managed.last&&p.name===managed.first+' '+managed.last,'The candidate name and email must match this desk.',409)
    check(!Object.values(p.privacyOptions).some(Boolean)&&!Object.keys(b).some(k=>k.startsWith('read_')&&b[k]),'Only the candidate can confirm these choices.',403)
@@ -271,9 +291,9 @@ async function api(r,env){
   const saved=await record(db,a,job,'review',provider(job.id.split(':')[0]),'Saved for manual review. No application sent.').run()
   check(saved.meta.changes,'This opening is in your history or is no longer available. Refresh your workspace.',409)
  }else if(path==='/api/status'){
-  const detail={reported:'You marked this as submitted. No verified receipt.',interview:'Interview reported by you.',closed:'Closed by you.'};
+  const detail={offer:'Offer reported by you.',rejected:'Rejection reported by you.',reported:'You marked this as submitted. No verified receipt.',interview:'Interview reported by you.',closed:'Closed by you.'};
   check(Object.hasOwn(detail,b.status),'Unknown status');
-  const change=await exec(db,"UPDATE applications SET status=?,detail=?,updated=? WHERE uid=? AND id=? AND channel!='sandbox' AND status IN ('review','reported','interview','submitted','uncertain','confirmed') AND (status='review' OR ?!='reported')",b.status,detail[b.status],now,id,b.id,b.status);
+  const change=await exec(db,"UPDATE applications SET status=?,detail=?,updated=? WHERE uid=? AND id=? AND channel!='sandbox' AND status IN ('review','reported','interview','submitted','uncertain','confirmed','offer','rejected') AND (status='review' OR ?!='reported') AND (status!='uncertain' OR ?='closed')",b.status,detail[b.status],now,id,b.id,b.status,b.status);
   check(change.meta.changes,'Record unavailable.')
  }else if(path==='/api/delete'&&b.confirm==='DELETE'){
   await ensureCandidates(db)

@@ -71,3 +71,5 @@ CREATE INDEX IF NOT EXISTS by_publish22 ON posting_meta(published);
 CREATE INDEX IF NOT EXISTS by_checked22 ON analyst_evidence(checked);
 CREATE TABLE IF NOT EXISTS focus22(board TEXT PRIMARY KEY, newest INTEGER NOT NULL, attempted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS by_attempt22 ON focus22(attempted);
+CREATE TABLE IF NOT EXISTS tracker_notes(app TEXT PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE, note TEXT NOT NULL, follow_up TEXT NOT NULL, version INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS job_skills(job TEXT PRIMARY KEY REFERENCES analyst_evidence(job) ON DELETE CASCADE, checked INTEGER NOT NULL, tags TEXT NOT NULL);

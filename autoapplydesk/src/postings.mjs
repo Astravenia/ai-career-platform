@@ -1,3 +1,4 @@
+import {personalize,ordered} from '../public/student.mjs'
 import {saveLeverHistory} from './lever-date.mjs'
 import {DAY,MAX_DAYS,AUTO_DAYS,byFreshness,eligible,visible,sameOpening,signature,identity,sourceDate} from '../public/freshness.mjs'
 import {boardJobs,sources,rank} from '../public/match.mjs'
@@ -61,7 +62,7 @@ export async function recommendations(db,a,skills,now=Date.now(),mode="strict"){
  const query=(s,...args)=>db.prepare(s).bind(...args).all().then(r=>r.results)
  const floor=scanFloor(a,mode,now)
  const [jobs,existing,views]=await Promise.all([
-  query('SELECT j.*,m.opening,m.req,m.fingerprint,m.published,m.dated,m.edited,m.first_seen,e.evidence,e.risk FROM jobs j JOIN posting_meta m ON m.id=j.id LEFT JOIN analyst_evidence e ON e.job=j.id AND e.title=j.title AND e.retry>? WHERE j.seen>? AND coalesce(m.published,m.first_seen)>? AND (j.seen>? OR e.checked>?)',now,now-DAY,now-MAX_DAYS*DAY,floor,floor),
+  query('SELECT j.*,m.opening,m.req,m.fingerprint,m.published,m.dated,m.edited,m.first_seen,e.evidence,e.risk,s.tags AS skillTags FROM jobs j JOIN posting_meta m ON m.id=j.id LEFT JOIN analyst_evidence e ON e.job=j.id AND e.title=j.title AND e.retry>? LEFT JOIN job_skills s ON s.job=e.job AND s.checked=e.checked WHERE j.seen>? AND coalesce(m.published,m.first_seen)>? AND (j.seen>? OR e.checked>?)',now,now-DAY,now-MAX_DAYS*DAY,floor,floor),
   query("SELECT a.job AS id,a.company,a.title,a.location,a.created,m.opening,m.req,m.fingerprint FROM applications a LEFT JOIN posting_meta m ON a.job=m.id WHERE a.uid=? AND a.channel!='sandbox'",a.id),
   query('SELECT v.shown,v.skipped,m.id,m.company,m.opening,m.req,m.fingerprint FROM recommendation_views v JOIN posting_meta m ON m.id=v.job WHERE v.uid=?',a.id)
  ])
@@ -82,7 +83,7 @@ export async function recommendations(db,a,skills,now=Date.now(),mode="strict"){
  for(const j of jobs){
   if(!visible(j,now)||prefs.filters?.excluded?.includes(j.company))continue
   const matched=a.current_pdf&&rank(j,prefs,skills,mode!=='strict')
-  if(matched) ranked.push(matched)
+  if(matched) ranked.push(mode==='strict'?matched:personalize(matched,skills))
   else if(mode==='all')ranked.push({...j,explore:true,priority:false,score:0,reason:jobFamilies(j.title).join(' / ')||'Other role'})
  }
  if(mode!=='strict'&&ranked.length){
@@ -110,7 +111,7 @@ export async function recommendations(db,a,skills,now=Date.now(),mode="strict"){
    (j.edited==null||j.edited>now-AUTO_DAYS*DAY&&j.edited<=now))
   keep.push({...j,focus,fallback,shown:past.length?Math.min(...past.map(v=>v.shown)):null,timely:!j.related&&!j.explore&&!j.caution&&eligible(j,now)})
  }
- return keep
+ return mode==='strict'?keep:ordered(keep,now)
 }
 // SQL equivalents for transactional checks. Pin consumed identities across user sessions and resume versions.
 // Same employer and title is deliberately conservative, even across different cities or ATS IDs.
