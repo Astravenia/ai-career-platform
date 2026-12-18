@@ -1,0 +1,92 @@
+name: Verify AutoApplyDesk student workspace
+on:
+  push:
+    branches: ['autoapplydesk/verify-student-0.23.0']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: autoapplydesk
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check public version and health without user sessions
+        continue-on-error: true
+        run: |
+          node --input-type=module <<'JS'
+          for (const p of ['coverage','health','desk']) {
+            const res=await fetch('https://app.autoapplydesk.com/api/'+p,{redirect:'error',signal:AbortSignal.timeout(15000)})
+            if(p==='desk'){console.log('Anonymous status',res.status);if(res.status!==401)process.exitCode=1;continue}
+            const {version,status}=await res.json()
+            console.log(p,res.status,version||status)
+          }
+          JS
+      - name: Build and test without production credentials
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          python3 scripts/helper.py
+          python3 scripts/release.py
+          node_modules/.bin/wrangler deploy --dry-run
+      - name: Exercise local Worker and disposable D1
+        run: |
+          npm run db:local
+          node_modules/.bin/wrangler dev --local --test-scheduled --port 8792 >"$RUNNER_TEMP/desk.log" 2>&1 &
+          worker=$!
+          trap 'kill "$worker" || true' EXIT
+          curl --retry 25 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config
+          npm run test:local
+      - name: Run offline browser fixtures and sample tracker in Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/check" --no-audit --no-fund jsdom@26.1.0 playwright@1.58.2
+          export NODE_PATH="$RUNNER_TEMP/check/node_modules"
+          export CHROMIUM_BIN="$(command -v google-chrome)"
+          node --test tests/*.dom.mjs tests/refill.chromium.mjs
+          node <<'JS'
+          const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('node:assert/strict')
+          ;(async()=>{
+            const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN})
+            try{
+              for(const width of [390,1366]){
+                const page=await browser.newPage({viewport:{width,height:900}})
+                const errors=[]
+                page.on('pageerror',e=>errors.push(e.message))
+                await page.route('**/*',async route=>{
+                  const u=new URL(route.request().url())
+                  if(u.origin!=='https://desk.test'||!/^\/[a-z0-9.-]+$/i.test(u.pathname))return route.abort()
+                  const path='public'+u.pathname
+                  if(!fs.existsSync(path))return route.abort()
+                  await route.fulfill({path,contentType:path.endsWith('.mjs')?'application/javascript':undefined})
+                })
+                await page.goto('https://desk.test/demo.html')
+                page.setDefaultTimeout(6500)
+                const act=key=>page.locator('[data-do="'+key+'"]').first().click()
+                await act('pick')
+                await page.locator('#demo-fill summary').click()
+                await act('try-fill')
+                assert.equal(await page.locator('#demo-fill [name=email]').inputValue(),'alex@example.org')
+                assert.equal(await page.locator('#demo-fill [type=checkbox]').isChecked(),false)
+                await act('save')
+                await page.locator('#tracked [data-id^=saved-]').first().click()
+                await act('reported')
+                await page.locator('#tracked [data-id^=saved-]').first().click()
+                await act('interview')
+                assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true)
+                assert.deepEqual(errors,[])
+                console.log('Sample flow passed',width)
+                await page.close()
+              }
+            }finally{await browser.close()}
+          })().catch(err=>{console.error(err.message);process.exitCode=1})
+          JS
