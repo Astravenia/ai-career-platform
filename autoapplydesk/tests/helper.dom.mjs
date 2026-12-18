@@ -21,3 +21,19 @@ test('Only approved, empty, visible and unique contact fields change',()=>{
  assert.equal(find('[type=checkbox]').checked,false)
  w.close()
 })
+
+test('Lever required markers preserve exact labels and user choices',()=>{
+ const url='https://jobs.lever.co/example/11111111-1111-4111-8111-111111111111/apply'
+ const {window:w}=new JSDOM('<input name="name" aria-label="Full name ✱"><input type="email" aria-label="Email✱"><input aria-label="Reference full name ✱"><input type="email" aria-label="Confirm email ✱"><input type="checkbox" aria-label="Consent ✱">',{url})
+ w.HTMLElement.prototype.getClientRects=()=>[{}]
+ const fill=Function('document','location','HTMLInputElement','Event','return ('+fillPage.toString()+')')(w.document,w.location,w.HTMLInputElement,w.Event)
+ const contact={name:'Test Student',email:'student@example.org'}
+ const {choices,filled}=fill({contact},url,[])
+ assert.equal(filled,0)
+ assert.deepEqual(choices.map(x=>x.name),['name','email'])
+ assert.equal(fill({contact},url,[choices[1]]).filled,1)
+ const fields=[...w.document.querySelectorAll('input')]
+ assert.deepEqual(fields.slice(0,4).map(x=>x.value),['',contact.email,'',''])
+ assert.equal(fields[4].checked,false)
+ w.close()
+})
