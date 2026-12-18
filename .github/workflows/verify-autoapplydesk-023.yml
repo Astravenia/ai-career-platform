@@ -92,6 +92,34 @@ jobs:
           trap 'kill "$worker" || true' EXIT
           curl --retry 25 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8792/api/config
           npm run test:local
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import fs from 'node:fs'
+          const base='https://app.autoapplydesk.com'
+          const get=async url=>{
+            const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(20000)})
+            assert.equal(r.status,200,url)
+            return r
+          }
+          const expected='0.23.0'
+          assert.equal(JSON.parse(fs.readFileSync('package.json')).version,expected)
+          assert.equal(JSON.parse(fs.readFileSync('workday-helper/manifest.json')).version,expected)
+          assert.ok(fs.readFileSync('src/worker.mjs','utf8').includes("version:'"+expected+"'"))
+          const live=(await (await get(base+'/api/coverage')).json()).version
+          const routes=[['https://autoapplydesk.com/','index.html'],[base+'/desk','desk.html'],[base+'/demo','demo.html'],[base+'/desk.mjs?v=230','desk.mjs'],[base+'/student.mjs','student.mjs'],[base+'/Workday-Helper.zip','Workday-Helper.zip']]
+          const version=await (await get('http://127.0.0.1:8792/api/coverage')).json()
+          assert.equal(version.version,expected)
+          for(const [url,path] of routes){
+            const {pathname,search}=new URL(url)
+            const target=(live===expected?url:'http://127.0.0.1:8792'+pathname+search)
+            const actual=Buffer.from(await (await get(target)).arrayBuffer())
+            assert.ok(actual.equals(fs.readFileSync('public/'+path)),path+' version mismatch')
+          }
+          const home=await (await get('https://autoapplydesk.com/')).text()
+          const desk=await (await get(base+'/desk')).text()
+          console.log('Production page markers',home.includes('Job search and application tracker for students'),desk.includes('desk.mjs?v=230'))
+          console.log(live===expected?'Production verified 0.23.0':'Candidate 0.23.0 verified locally. Live release remains '+live)
+          JS
       - name: Test PDF upload, recommendations and tracker in Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/check" --no-audit --no-fund jsdom@26.1.0 playwright@1.58.2
@@ -208,6 +236,15 @@ jobs:
           })().catch(err=>{console.error(err.stack);process.exitCode=1})
           JS
 
+      - name: Package verified public release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoApplyDesk-0.23.0
+          path: |
+            autoapplydesk/public/Workday-Helper.zip
+            autoapplydesk/public/AutoApplyDesk-Source.zip
+          if-no-files-found: error
+          retention-days: 14
   public_forms:
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -238,7 +275,7 @@ jobs:
           const sample={first:'Test',last:'Student',name:'Test Student',email:'student@example.org',phone:'2025550101',linkedin:'https://example.org/profile'}
           const targets=[
             ['Greenhouse','https://boards-api.greenhouse.io/v1/boards/figma/jobs',j=>'https://job-boards.greenhouse.io/figma/jobs/'+j.jobs[0].id],
-            ['Lever','https://api.lever.co/v0/postings/spotify?mode=json&limit=1',j=>'https://jobs.lever.co/spotify/'+j[0].id+'/apply'],
+            ['Lever','https://api.lever.co/v0/postings/palantir?mode=json&limit=1',j=>'https://jobs.lever.co/palantir/'+j[0].id+'/apply'],
             ['Ashby','https://api.ashbyhq.com/posting-api/job-board/ramp',j=>'https://jobs.ashbyhq.com/ramp/'+j.jobs[0].id+'/application']
           ]
           let count=0
@@ -251,6 +288,20 @@ jobs:
                 if(!matchesTab(url,{version:2,url:start}))throw Error('unsupported path')
                 html=await (await read(url)).text()
               }catch(e){console.log(site,'unavailable',e.message.slice(0,60));continue}
+              if(site==='Ashby'){
+                const view=await browser.newPage({serviceWorkers:'block'})
+                await view.route('**/*',r=>{
+                  const u=new URL(r.request().url())
+                  if(r.request().method()!=='GET'||u.protocol!=='https:'||!/(^|\.)ashbyhq\.com$/.test(u.hostname))return r.abort()
+                  return r.continue()
+                })
+                try{
+                  await view.goto(url,{waitUntil:'domcontentloaded',timeout:16000})
+                  await view.locator('input[type="email"],input[type="text"]').first().waitFor({timeout:8000})
+                  html=await view.content()
+                }catch{console.log('Ashby rendered form unavailable')}
+                await view.close()
+              }
               const p=await browser.newPage({serviceWorkers:'block'})
               await p.route('**/*',r=>r.request().url()===url&&r.request().isNavigationRequest()?r.fulfill({body:html,contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'none'; form-action 'none'; base-uri 'none'"}}):r.abort())
               await p.goto(url)
