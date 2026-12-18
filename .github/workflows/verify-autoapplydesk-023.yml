@@ -66,7 +66,7 @@ jobs:
               await p.route('**/*',r=>r.request().url()===url&&r.request().isNavigationRequest()?r.fulfill({body:html,contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'none'; form-action 'none'; base-uri 'none'"}}):r.abort())
               await p.goto(url)
               if(site==='Lever'){
-                console.log('Lever labels',JSON.stringify(await p.evaluate(()=>Array.from(document.querySelectorAll('input')).filter(i=>['name','email','phone'].includes(i.name)).map(i=>[i.name,i.type,i.labels?.[0]?.innerText.slice(0,70),i.getAttribute('aria-label'),i.readOnly,i.disabled,i.maxLength])))))
+                console.log('Lever labels',JSON.stringify(await p.evaluate(()=>Array.from(document.querySelectorAll('input')).filter(i=>['name','email','phone'].includes(i.name)).map(i=>[i.name,i.type,i.labels?.[0]?.innerText.slice(0,70),i.getAttribute('aria-label'),i.readOnly,i.disabled,i.maxLength]))))
               }
               const scan=await p.evaluate(fillPageWrapper(),{contact:sample,url,approved:[]})
               assert.equal(scan.filled,0)
