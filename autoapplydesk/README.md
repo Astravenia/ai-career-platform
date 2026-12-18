@@ -1,8 +1,15 @@
-# AutoApplyDesk 0.23.0
+# AutoApplyDesk 0.24.0
 
 Free, self-hostable job search and application tracker. No subscription, checkout or billing credentials. Infrastructure and external service charges depend on the host. Visit /demo without signing in. The demo uses sample data and does not connect to private APIs. Registration can be configured separately. This source archive defaults to invitations for self-hosting.
 
-## Student workspace · 0.23
+## Student workspace · 0.24
+
+Chinese is the default. Use the upper-right language control to switch to English. The preference is shared by the public site and the app with a first-party cookie. Job titles, employer-provided text, names and saved values stay in the original language.
+
+A student can start with one general PDF or assign separate DS, MLE and DA versions. When multiple versions are active, job-description skills carry more weight than role labels. If evidence is missing, show the basis and use a deterministic tie break. Previously saved PDFs remain in the library. Only active tracks and the current file participate. Search-only daily saves and bookmarks keep the chosen file. Changing the linked version on a saved job requires an explicit action. Existing cloud submission permits are still restricted to the approved PDF and are never expanded by matching. The Chrome helper names the file for manual attachment.
+
+Publication labels use verified posting dates only. The default list mixes employers. Use newest-first for strict chronological sorting. Legacy installations create resume_tracks on first initialization without rewriting existing files or applications.
+
 
 Students can import a searchable PDF, review the suggested contact information and choose a stage, roles, location and daily target. Saving a quick profile never creates a permit. Scheduled search saves recent matches for review. A student can edit search preferences separately or complete the full profile in Settings. Existing permits retain their controls.
 
