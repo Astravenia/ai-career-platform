@@ -1,0 +1,22 @@
+{
+  "name": "autoapplydesk-cloud",
+  "private": true,
+  "version": "0.23.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "test": "node --test tests/*.test.mjs",
+    "postinstall": "node scripts/assets.mjs",
+    "db:local": "wrangler d1 execute autoapplydesk-beta --local --file schema.sql",
+    "test:local": "node scripts/prepare-test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "@cloudflare/puppeteer": "^2.0.1",
+    "pdfjs-dist": "^5.6.205"
+  },
+  "license": "MIT"
+}

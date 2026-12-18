@@ -1,0 +1,62 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "autoapplydesk",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/",
+      "/desk",
+      "/desk.html",
+      "/desk/*",
+      "/api/*"
+    ]
+  },
+  "triggers": {
+    "crons": [
+      "* * * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_name": "autoapplydesk-beta"
+    }
+  ],
+  "observability": {
+    "enabled": false
+  },
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "compatibility_flags": [
+    "nodejs_compat",
+    "no_websocket_standard_binary_type"
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "TASKS",
+        "queue": "autoapplydesk-tasks"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "autoapplydesk-tasks",
+        "max_batch_size": 2,
+        "max_batch_timeout": 3,
+        "max_retries": 0,
+        "max_concurrency": 6
+      }
+    ]
+  },
+  "vars": {
+    "SIGNUP": "invite",
+    "BROWSER_STARTS_DAY": "500"
+  }
+}
