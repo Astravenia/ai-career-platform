@@ -28,7 +28,7 @@ export function fillPage(packet,expected,approved){
  const list=[]
  for(const e of document.querySelectorAll('input')){
   if(!['text','email','tel','url'].includes(e.type)||e.disabled||e.readOnly||e.value||!e.getClientRects().length||e.closest('[hidden],[inert],[aria-hidden=true],[data-automation-id*="login" i], [data-automation-id*="reference" i], [data-automation-id*="emergency" i], form:has(input[type=password])'))continue
-  const label=(e.labels?.[0]?.innerText||e.getAttribute('aria-label')||'').toLowerCase().replace(/[*:]/g,'').replace(/\s+/g,' ').trim()
+  const label=(e.labels?.[0]?.innerText||e.getAttribute('aria-label')||'').toLowerCase().replace(/[*:]/g,'').replace(/✱\s*$/,'').replace(/\s+/g,' ').trim()
   if(!Object.hasOwn(names,label))continue
   const name=names[label],key=e.dataset.automationId||''
   if(workday&&(!Object.hasOwn(ids,key)||ids[key]!==name))continue
