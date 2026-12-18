@@ -85,12 +85,13 @@ export async function processAccount(db,id,trigger){
  try{
   const p=JSON.parse(a.prefs);
   const today=Math.floor(now/86400000)*86400000;
-  const hit=await matches(db,a);
+  const hit=await matches(db,a,p.searchOnly?'suggested':'strict');
   const fresh=await one(db,'SELECT EXISTS(SELECT 1 FROM jobs WHERE seen>? LIMIT 1) AS n',now-86400000);
   const permit=await one(db,'SELECT companies,limit_n,since FROM permits WHERE uid=? AND revision=? AND expires>?',id,a.revision,now)
   const since=Math.max(today,permit?.since||0)
   const count=await one(db,"SELECT count(*) AS n FROM applications WHERE uid=? AND channel!='sandbox' AND created>=?",id,since)
-  let jobs=hit.slice(0,Math.max(0,p.daily-count.n))
+  const candidates=p.searchOnly?hit.filter(j=>!j.caution&&(!j.related||j.evidence)&&eligible(j,now)):hit
+  let jobs=candidates.slice(0,Math.max(0,p.daily-count.n))
   if(permit){
    const selected=new Set(JSON.parse(permit.companies))
    const taken=await one(db,"SELECT count(*) n FROM dispatches WHERE uid=? AND mode='schedule' AND stage IN ('sending','submitted','uncertain') AND stamp>=?",id,today)

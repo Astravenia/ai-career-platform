@@ -1,6 +1,8 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>Workday helper</title>
-<style>body{padding:18px;width:315px;color:#16304b;font:14px/1.5 system-ui}h1{font-size:20px}button{margin-top:14px;border:0;border-radius:8px;background:#2355b6;padding:10px;color:white}button:disabled{opacity:.5}#status{overflow-wrap:anywhere}input{width:100%}</style>
-<h1>Workday helper</h1><p>On the matching Workday application, select the private file exported from AutoApplyDesk. Only blank contact fields on this page will be filled. Check your answers before continuing.</p>
-<label>Job-specific file<input id="file" type="file" accept=".json"></label>
-<p id="review"></p><button id="fill" disabled>Fill this page</button><p id="status" role="status"></p>
+<!doctype html><html lang="en"><meta charset="utf-8"><title>AutoApplyDesk</title>
+<style>body{padding:14px;width:330px;color:#13274e;font:14px/1.5 system-ui;overflow-wrap:anywhere}h1{font-size:20px}button{margin:10px 0;border:0;border-radius:8px;background:#224bea;padding:10px 14px;color:white;cursor:pointer}button:disabled{opacity:.5}#clear{color:#2144c1;background:white}label{display:block;padding:6px 0}small{display:block;color:#526284}summary{cursor:pointer}input{max-width:100%}</style>
+<h1>Form helper</h1><p id="review"></p><p id="status" role="status"></p>
+<div id="choices"></div><button hidden id="use">Use this job for 15 minutes</button>
+<button hidden id="fill">Fill selected fields</button><button id="clear">Clear</button>
+<small>Verify each answer and attach your resume yourself. A site may save fields as you type. This tool never submits.</small>
+<details><summary>Import a previous Workday file</summary><input id="file" type="file" accept=".json"></details>
 <script type="module" src="popup.mjs"></script></html>

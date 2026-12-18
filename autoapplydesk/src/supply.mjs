@@ -1,3 +1,4 @@
+import {extractSkills} from '../public/student.mjs'
 import {target} from './refresh-target.mjs'
 export {target}
 import {analystTitle,duties} from '../public/duties.mjs'
@@ -79,15 +80,24 @@ export async function enrichRecent(db,now,read=description){
    if(selected.length===5)break
   }
  }
+ // Use only unused description slots. Preserve existing analyst priority.
+ for(const j of pool){
+  if(selected.length>=5)break
+  if(companies.has(j.company)||!eligible(j,now)||/\b(?:senior|principal|staff|director|manager|lead|sr)\b/i.test(j.title))continue
+  selected.push(j);companies.add(j.company)
+ }
  let checked=0,positive=0
  await Promise.all(selected.map(async j=>{
-  let evidence='',risk='',retry=now+hour
+  let tags=null,evidence='',risk='',retry=now+hour
   try{
-   const facts=publicFacts(j,await read(j))
+   const text=await read(j)
+   tags=extractSkills(text)
+   const facts=publicFacts(j,text)
    evidence=facts.evidence;risk=facts.risk;retry=now+12*hour;checked++
    if(evidence)positive++
   }catch{risk='unavailable'}
   await exec(db,"INSERT INTO analyst_evidence VALUES(?,?,?,?,?,?) ON CONFLICT(job) DO UPDATE SET checked=excluded.checked,title=excluded.title,retry=excluded.retry,evidence=excluded.evidence,risk=excluded.risk WHERE excluded.checked>analyst_evidence.checked",j.id,j.title,now,retry,evidence,risk)
+  if(tags)await exec(db,'INSERT INTO job_skills SELECT job,checked,? FROM analyst_evidence WHERE job=? AND checked=? ON CONFLICT(job) DO UPDATE SET checked=excluded.checked,tags=excluded.tags WHERE excluded.checked>=job_skills.checked',JSON.stringify(tags),j.id,now)
  }))
  return {checked,positive}
 }

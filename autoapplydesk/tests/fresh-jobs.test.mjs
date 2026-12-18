@@ -20,7 +20,7 @@ async function fixture(t){
  const d=new DatabaseSync(':memory:')
  d.exec(readFileSync('schema.sql','utf8'))
  t.after(()=>d.close())
- return {prepare:q=>{const s=d.prepare(q);return {bind:(...v)=>({run:()=>s.run(...v),first:()=>s.get(...v),all:async()=>({results:s.all(...v)})})}},
+ return {prepare:q=>{const s=d.prepare(q);return {first:()=>s.get(),bind:(...v)=>({run:()=>s.run(...v),first:()=>s.get(...v),all:async()=>({results:s.all(...v)})})}},
   batch:xs=>{d.exec('BEGIN');try{const r=xs.map(s=>s.run());d.exec('COMMIT');return r}catch(e){d.exec('ROLLBACK');throw e}}}
 }
 

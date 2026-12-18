@@ -46,6 +46,7 @@ export async function handleApply(env,a,b,path){
  const db=env.DB,id=a.id,p=JSON.parse(a.prefs),now=Date.now()
  if(path==='/api/pause'){await disable(db,id,true);return {ok:true}}
  requireIt(p&&a.current_pdf&&a.revision===b.revision,'Save your preferences, then refresh this workspace.')
+ requireIt(!p.searchOnly||path==='/api/filters','Complete your application profile before requesting an employer form check or submission.')
  if(path==='/api/analyst-duties'){
   // Extend only role matching on the selected active grant. Pin its dates,
   // PDF, company snapshot and daily cap without re-authorizing prior records.

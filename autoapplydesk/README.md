@@ -1,6 +1,18 @@
-# AutoApplyDesk 0.22.2
+# AutoApplyDesk 0.23.0
 
 Free, self-hostable job search and application tracker. No subscription, checkout or billing credentials. Infrastructure and external service charges depend on the host. Visit /demo without signing in. The demo uses sample data and does not connect to private APIs. Registration can be configured separately. This source archive defaults to invitations for self-hosting.
+
+## Student workspace · 0.23
+
+Students can import a searchable PDF, review the suggested contact information and choose a stage, roles, location and daily target. Saving a quick profile never creates a permit. Scheduled search saves recent matches for review. A student can edit search preferences separately or complete the full profile in Settings. Existing permits retain their controls.
+
+Recommendations compare skill tags against public descriptions when cached, otherwise explicit title keywords. Missing evidence is not treated as a match. Scores are heuristic. An on-demand comparison fetches the current listing for review. The public enrichment task still reads at most five descriptions per run. Scheduled submission keeps the strict rules. Search-only profiles cannot prepare, queue or authorize a cloud submission.
+
+Applications supports stage filters, outside job links, private notes with edit conflict protection, follow-up dates and CSV export. A current PDF is required for an outside record. Due dates use the local calendar on the device. They do not send messages. The weekly UTC report remains separate. Demo edits only live in memory. A local PDF in the demo changes sample skill matches only.
+
+The Chrome helper uses activeTab and session storage. Open a selected job, expand Autofill and use the extension on the desk before opening the exact employer form. The first version supports selected Workday, Greenhouse, Ashby and Lever pages. Review the blanks before filling. The 15-minute packet is cleared on demand, on browser shutdown or on subsequent expiry checks. Run python3 scripts/helper.py before packaging changes to the extension.
+
+On upgrade the schema-0230 initializer adds tracker_notes and job_skills. Both depend on existing records and cascade on deletion. Back up the target and rehearse on a clone. Rolling back code leaves those separate tables intact. New offer and rejected statuses may be unknown to older clients.
 
 ## Fresh data jobs
 
