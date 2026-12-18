@@ -286,7 +286,7 @@ function overview(){
  (data.permit&&data.mailbox?.state!=='linked'?'<div class="notice">Mailbox unavailable. Sending is blocked until the connection is restored.</div>':'')+
  (data.permit||pending?advanced:'')+noticeInbox()+
  (quickSetup()||matchesPanel())+
- (data.profile&&data.current?'<div class="searchRow">'+schedule()+'<div class="panel block"><h2>Search preferences</h2><p>'+esc(data.profile.roles.map(roleName).join(' · '))+'</p><p>'+esc(data.profile.city||'United States')+' · '+({intern:'Internships',graduate:'Early career',experienced:'Experienced'})[data.profile.level]+'</p><div class="actions">'+btn('Edit preferences',data.profile.searchOnly?'edit-search':'Settings','textlink')+btn('Fresh data jobs →','fresh-list','textlink')+'</div></div></div>':'')+
+ (data.profile&&data.current?'<div class="searchRow">'+schedule()+'<div class="panel block"><h2>Search preferences</h2><p>'+esc(data.profile.roles.map(roleName).join(' · '))+'</p><p>'+esc(data.profile.city||t('美国','United States'))+' · '+({intern:t('实习','Internships'),graduate:t('应届与初级','Early career'),experienced:t('有工作经验','Experienced')})[data.profile.level]+'</p><div class="actions">'+btn('Edit preferences',data.profile.searchOnly?'edit-search':'Settings','textlink')+btn('Fresh data jobs →','fresh-list','textlink')+'</div></div></div>':'')+
  (jobs.length||data.profile?trackerStats()+'<section class="panel block tracker"><div class="row"><h2>Recent activity</h2>'+btn('View tracker →','Applications','textlink')+'</div><div class="list">'+(jobs.slice().sort((a,b)=>b.updated-a.updated).slice(0,3).map(j=>item(j)).join('')||empty('No records yet','Save a job or add one from another site.','Applications','Open tracker'))+'</div></section>':'')+
  (data.permit||pending||count.review?heldChecks(jobs)+handoffPanel(jobs):'')+
  (data.profile&&!data.profile.searchOnly&&advanced?'<details class="fold"><summary>Advanced settings · '+(data.permit||pending?'Submission activity':'Optional auto-apply')+'</summary>'+(data.permit||pending?'':advanced)+'<div class="stats panel">'+stats.map(([s,n])=>'<div class="stat">'+s+'<strong>'+n+'</strong></div>').join('')+'</div>'+progress+weekly()+'</details>':'')
@@ -496,7 +496,7 @@ function jobs(){
   select('days','Date posted',[['','Any posting date'],['unknown',t('发布时间未知','Posting date unknown')],['1','Past 24 hours'],['calendar','Today & yesterday'],['found','Undated · found in 24h'],['3','Past 3 days'],['7','Past week'],['30','Past 30 days']])+
   select('level','Level in title',[['','All levels'],['intern','Internship'],['entry','Early career'],['senior','Senior & lead'],['other','Level unspecified']])+
   select('order','Sort by',[[ '',historyMode?'Recently viewed':'Company mix'],['opportunity','Freshness & fit'],['newest','Newest first'],['fit','Best fit']])+'</div>'+
-  '<div class="actions job-toggles">'+toggle('noSenior','Hide senior titles')+toggle('remote','Remote')+toggle('duties','Analyst duties in description')+toggle('focus','Smaller job boards · ≤50 openings')+btn('Clear filters','clear-search','textlink')+'</div></form>'+
+  '<div class="actions job-toggles">'+toggle('oneCompany',t('每家公司只看一条','One per company'))+toggle('noSenior','Hide senior titles')+toggle('remote','Remote')+toggle('duties','Analyst duties in description')+toggle('focus','Smaller job boards · ≤50 openings')+btn('Clear filters','clear-search','textlink')+'</div></form>'+
   '<div id="job-summary" class="mini" aria-live="polite"></div><div class="list" id="job-results"></div><div id="job-next"></div></section>'
 }
 function showResults(){
@@ -504,7 +504,9 @@ function showResults(){
  const {matches,alternatives}=jobScope==='fresh-list'?freshResults(pool,filters):
   {matches:searchJobs(pool,{...filters,order:filters.order||(historyMode?'viewed':'')}),alternatives:[]}
  const base=alternatives.length?alternatives:matches
- const rows=!filters.order&&!historyMode?companyMix(base):base
+ const mixed=!filters.order&&!historyMode?companyMix(base):base
+ const seenCompanies=new Set()
+ const rows=filters.oneCompany?mixed.filter(j=>!seenCompanies.has(j.company)&&seenCompanies.add(j.company)):mixed
  const displayed=rows.slice(0,pageSize)
  const companies=new Set(rows.map(j=>j.company))
  const note=alternatives.length?'No explicit entry-level titles. Related roles with level unspecified in the title · check experience requirements. ':''
@@ -576,7 +578,7 @@ function bindCandidate(){
  }
 }
 function render(){
- app.innerHTML='<div class="shell"><aside class="rail">'+logo+'<nav>'+Object.keys(screens).map(s=>btn(icon(s)+s,s,s===page?'on':'')).join('')+'</nav><div class="bottom"><a href="/AutoApplyDesk-Source.zip" download>Open source</a><a href="/privacy">Data & privacy</a>'+btn(icon('Exit')+(demo?'Exit demo':'Sign out'),'exit','')+'</div></aside><main class="desk"><div class="row top"><div><h1>'+page+'</h1><p>'+(page==='Overview'?t('看新岗位，选简历，跟进投递。','Your job search at a glance.'):'AutoApplyDesk · '+t('免费开源','Free · Open source'))+'</p></div><div class="actions">'+(!demo&&!draft?btn('Candidates','people'):'')+(page==='Overview'?btn('Browse jobs →','Jobs','btn primary'):'')+switcher()+'</div></div><div class="stack">'+(demo?'<div class="notice row"><b>Interactive demo · Sample jobs only</b>'+btn('Try your PDF →','Resumes','textlink')+'</div>':'')+candidateBanner()+(page==='Search'?quickSetup(true):page==='Settings'&&data.profile?.searchOnly&&!returnApplication&&!answerLink?quickSetup(true)+'<details class="fold"><summary>'+t('完整申请资料与高级设置','Full profile & advanced settings')+'</summary>'+settings()+'</details>':screens[page]())+(page==='Settings'&&!demo?inbox()+historyImport()+services():'')+'</div></main></div>';
+ app.innerHTML='<div class="shell"><aside class="rail">'+logo+'<nav>'+Object.keys(screens).map(s=>btn(icon(s)+s,s,s===page?'on':'')).join('')+'</nav><div class="bottom"><a href="/AutoApplyDesk-Source.zip" download>Open source</a><a href="/privacy">Data & privacy</a>'+btn(icon('Exit')+(demo?'Exit demo':'Sign out'),'exit','')+'</div></aside><main class="desk"><div class="row top"><div><h1>'+page+'</h1><p>'+(page==='Overview'?t('看新岗位，选简历，跟进投递。','Your job search at a glance.'):'AutoApplyDesk · '+t('免费开源','Free · Open source'))+'</p></div><div class="actions">'+(!demo&&!draft&&page==='Settings'?btn('Candidates','people'):'')+(page==='Overview'?btn('Browse jobs →','Jobs','btn primary'):'')+switcher()+'</div></div><div class="stack">'+(demo?'<div class="notice row"><b>Interactive demo · Sample jobs only</b>'+btn('Try your PDF →','Resumes','textlink')+'</div>':'')+candidateBanner()+(page==='Search'?quickSetup(true):page==='Settings'&&data.profile?.searchOnly&&!returnApplication&&!answerLink?quickSetup(true)+'<details class="fold"><summary>'+t('完整申请资料与高级设置','Full profile & advanced settings')+'</summary>'+settings()+'</details>':screens[page]())+(page==='Settings'&&!demo?inbox()+historyImport()+services():'')+'</div></main></div>';
  bindCandidate();bindAnswers();bindNoticeInbox();bindControls();bindSearch();
  if($('filter')){
   $('filter').onchange=e=>{filter=e.target.value;trackGroup='';render()}
@@ -705,7 +707,9 @@ async function saveForm(e){
    const [sponsorNow,sponsorFuture]=fd.get('sponsorChoice').split('-')
    const saved=await api('profile',{...Object.fromEntries(fd),privacyOptions:Object.fromEntries(Object.keys(privacyOptions).map(k=>[k,fd.has('privacy_'+k)])),sponsorNow,sponsorFuture,fullHistory:fd.has('fullHistory'),sponsor:sponsorNow==='previous'?data.profile?.sponsor:sponsorNow==='combined'?'yes':undefined,analystSpecialties:fd.has('analystSpecialties'),includeDataEntry:fd.has('includeDataEntry'),name:[fd.get('first'),fd.get('last')].join(' ').trim(),test:fd.has('test'),roles:fd.getAll('roles')});page='Overview';notify(saved.skipped?'Profile saved. A notice could not be confirmed. Check Settings.':'Answers saved. Search and auto-apply paused.')
   }else{
-   const track=form.dataset.upload;const f=fd.get('file');if(f.size>1500000)throw Error('Please choose a PDF smaller than 1.5 MB.');
+   const track=form.dataset.upload;const f=fd.get('file');
+   if(!demo&&data.profile&&!data.profile.searchOnly&&!confirm(t('上传将暂停此账号的搜索和自动投递，继续吗？','Uploading will pause search and automatic submissions on this account. Continue?'))){b.disabled=false;return}
+   if(f.size>1500000)throw Error('Please choose a PDF smaller than 1.5 MB.');
    b.textContent='Reading PDF…';
    const lib=await import('/pdf.min.mjs');lib.GlobalWorkerOptions.workerSrc='/pdf.worker.min.mjs';
    const pdf=await lib.getDocument({data:await f.arrayBuffer(),isEvalSupported:false,stopAtErrors:true}).promise;

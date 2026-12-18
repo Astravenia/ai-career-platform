@@ -178,4 +178,4 @@ html[lang=zh-CN] .hero h1{font-size:clamp(36px,4vw,60px);line-height:1.26;letter
 .cvOption>.pill{flex:none}
 @media(max-width:960px){.slots{grid-template-columns:1fr}.resume-row{flex-wrap:wrap}.language button{padding:6px 8px}.job24 .actions{align-self:flex-start}}
 @media(max-width:740px){.landing header nav{gap:8px}.landing header img{width:clamp(128px,37vw,168px)}.landing header .btn{padding:8px 11px;font-size:13px}.landing header .language button{padding:5px 7px;font-size:12px}.top>.actions{width:100%;justify-content:flex-start}.top>.actions .language{margin-left:auto}.top>.actions .btn{font-size:13px;padding:8px 10px}.top>.actions{gap:6px}.cvSlot{padding:15px}.job24 .tile{display:none}.job24 .actions{justify-content:flex-start;max-width:100%}.job24{gap:10px}.job24 .company{width:100%}.job24 .pill{white-space:normal}.hero img{width:100%}}
-@media(max-width:375px){.landing header nav .btn{display:none}.top>.actions>.btn:first-child:not(.primary){display:none}}
+@media(max-width:375px){.landing header nav .btn{display:none}.top>.actions{flex-wrap:wrap}}

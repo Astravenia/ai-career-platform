@@ -291,6 +291,80 @@ No searches yet.|暂时没有搜索记录。
 Delete workspace|删除工作台
 Employer questions & notices|雇主问题与声明
 Saving pauses search and auto-apply. Restart them in Overview.|保存会暂停搜索和自动投递，可在概览中重新开启。
+For sponsorship, include any required employer immigration filings or registration, including CPT and STEM OPT. A combined answer alone cannot fill separate questions.|请考虑需要雇主办理的移民申请或登记（包括 CPT 和 STEM OPT）。仅填写合并答案时，分开询问的题目需要手动确认。
+Optional. Fill these once for matching questions on supported Greenhouse forms. Leave a field blank if it depends on the job.|选填。用于支持的 Greenhouse 表单中含义一致的问题。因岗位而异的答案请留空。
+Expected annual base salary · USD|期望年薪（基本工资，美元）
+Expected annual total compensation · USD|期望年度总薪酬（美元）
+Optional. Use the school and degree you want to report. Leave uncertain answers blank.|选填。请填写投递时使用的学校和学历，不确定的项目可留空。
+Completed years of professional experience|已完成的全职工作年限
+Willing to travel for work?|愿意出差吗？
+Open to hybrid work?|接受混合办公吗？
+Willing to work in a New York City office?|愿意在纽约市办公室工作吗？
+Include data entry, monitoring and quality analyst roles when targeting Data Analyst.|搜索数据分析师时，包含数据录入、监控和质量分析岗位。
+Allow related analyst titles without requiring a description match. Leave off to use the stricter description option on Overview.|纳入名称相关的分析岗位，即使描述中未确认分析职责。关闭后可在概览选择更严格的标准。
+Current and previous employers, including internships|当前及曾任职的公司（含实习）
+This history is complete, including internships. Answer No to simple past employment questions for other employers.|我已列出全部工作及实习经历。对其他公司简单询问是否曾在该公司任职时，可回答“否”。
+Confirmed never worked here (optional)|确认未任职的公司（选填）
+A missing resume entry alone will stay unanswered. Questions about affiliates, prior applications or contracting still need review.|不会仅凭简历未列出就替你回答。关联公司、过往申请及合同工经历仍需核实。
+Privacy preferences|隐私偏好
+Choose once for supported Greenhouse questions. These choices apply only to applications you authorize. Leave unchecked to review each request.|以下选项仅适用于已授权投递的部分 Greenhouse 问题。不勾选则逐项核对。
+Allow data use solely to evaluate this application when the form asks for that specific purpose. Acknowledge the Twilio and Monster Energy processing statements below. This does not confirm I have read a notice.|仅在明确询问这一用途时，同意使用数据评估本次申请，并认可下方 Twilio 和 Monster Energy 的处理声明。这不代表已阅读其他通知。
+Choose No for supported recruiting marketing email opt-ins.|对支持的招聘营销邮件订阅选项选择“否”。
+Choose No for supported recruiting text message opt-ins.|对支持的招聘营销短信订阅选项选择“否”。
+What can be answered automatically?|哪些问题可以自动填写？
+Only the candidate can confirm after reading. A changed notice requires a new review.|须由申请人本人阅读后确认，声明更新后需重新核对。
+KBRA · Optional|KBRA · 选填
+Cloudflare · Optional|Cloudflare · 选填
+Run one private test submission after enabling search. No employer is contacted.|开启搜索后进行一次内部测试，不联系任何雇主。
+The test checks the current PDF and answers and returns a test receipt. Real job matches do not confirm visa eligibility.|测试会检查当前简历与答案并生成测试回执。岗位匹配不能证明符合签证要求。
+Any US city|美国任意城市
+If requested|按需填写
+One employer per line|每行一家
+One employer per line. Useful if history is incomplete.|每行一家，适用于工作记录不完整的情况。
+e.g. Two weeks after accepting an offer|例如，接受录用后两周
+Tracker updated.|已更新投递记录。
+Added by you. No verified submission.|自行添加，尚未核实提交结果。
+Saved for manual review. No application sent.|已收藏，尚未投递。
+Illustrative data for the demo. No application was submitted.|仅为示例，未提交真实申请。
+Matched your search. Check the form and required answers.|符合搜索偏好，请查看申请表及必填项。
+Review form|核对表单
+Use current resume|改用默认简历
+Complete the application on the employer site.|请在公司招聘网站完成投递。
+Resume deleted|简历已删除
+Resume deleted.|已删除简历。
+Resume updated for this job. No application sent.|已更换这条记录的简历，未发送申请。
+File not found.|找不到文件。
+Choose a PDF.|请选择 PDF 文件。
+Invalid PDF.|PDF 文件格式无效。
+Enter a valid US phone number.|请填写有效的美国电话号码。
+Enter your 10-digit US telephone number.|请填写 10 位美国电话号码。
+Enter a LinkedIn profile URL or leave it blank.|请填写 LinkedIn 个人主页链接或留空。
+Enter a GitHub profile URL.|请填写 GitHub 个人主页链接。
+Enter a US ZIP code or leave it blank.|请填写有效的美国邮编或留空。
+Ten versions saved. Delete a version to make room.|已保存 10 份简历，请先删除不用的历史版本。
+Job description|职位描述
+Resume text|简历原文
+Editable draft|可编辑草稿
+Prioritize relevant bullets|优先展示相关经历
+Save resume PDF|保存简历 PDF
+Cover letter|求职信
+Draft from current text|根据当前内容起草
+Editable cover letter|可编辑求职信
+Save letter PDF|保存求职信 PDF
+Download letter text|下载求职信文本
+Review extracted text, dates and bullet boundaries. Combine wrapped lines before sorting. Only neighboring bullets move. The original PDF and automatic submissions stay unchanged.|请核对提取的文字、日期和段落。排序前合并断行，只调整相邻的经历要点。原始 PDF 与自动投递设置保持不变。
+Runs locally. The letter uses matching resume bullets verbatim. Review the text before sharing. Drafts do not change automatic submissions.|在本地生成，直接引用简历中相关的经历。分享前请核对。草稿不会修改自动投递内容。
+Loading the original posting and PDF…|正在加载岗位原文和简历…
+Sample search only. Sign in to run a live search.|当前为示例，登录后即可搜索真实岗位。
+Sign in to save personal information.|请登录后保存个人资料。
+Gmail receipts|Gmail 投递回执
+Save & return to review|保存并返回审核
+Import prior job records|导入历史投递
+Check connection|检查连接
+Connect Gmail|连接 Gmail
+Disconnect|解除绑定
+Optional auto-apply|可选自动投递
+Advanced settings · Optional auto-apply|高级设置 · 可选自动投递
 `.trim().split('\n').map(row=>row.split('|')))
 export function txt(text){
  if(!zh||!text)return text
